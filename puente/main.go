@@ -363,7 +363,11 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 		// so when the bridge asked the same question three times in a row
 		// there was no way to tell whether it had misheard him or ignored
 		// his answer (device log, 2026-11-29).
-		logf("turn %q done in %dms", shorten(lastUser(in.Messages), 60),
+		// 200 characters, not 60: what he says is one long sentence and the
+		// title is at the END of it ("...que se llama ¿Qué tal si sale a
+		// predicar los domingos?"), so 60 cut off the only part that
+		// mattered for diagnosing a wrong reading (device log, 2026-11-29).
+		logf("turn %q done in %dms", shorten(lastUser(in.Messages), 200),
 			time.Since(start).Milliseconds())
 	}
 	head, rest := splitForAgentd(reply, agentdReplyMax)
@@ -505,11 +509,46 @@ func (s *server) answer(ctx context.Context, in inbound, auth string) string {
 		}
 		return Exec(s.api, name, args)
 	}
+	// Widening what parses never stopped an UNPARSED call from being read
+	// out loud, and the owner heard one twice. A reply shaped like a call is
+	// never an answer, so ask instead of speaking it (device log,
+	// 2026-11-29).
+	if looksLikeToolCall(resp.Content) {
+		logf("refused to speak a tool call: %q", shorten(resp.Content, 80))
+		return "No te entendí bien. ¿Qué quieres que haga?"
+	}
 	text := cleanSpeech(resp.Content)
 	if text == "" {
 		return "No tengo una respuesta para eso."
 	}
 	return text
+}
+
+// snakeWord finds the names that could be a tool: lower case with an
+// underscore in them, which no Spanish word has.
+var snakeWord = regexp.MustCompile(`[a-z][a-z0-9]*(?:_[a-z0-9]+)+`)
+
+// namedArg matches a written argument, "query=" or "minutes :", with or
+// without its value.
+// Up to three glue words are allowed before it, because the model writes the
+// call as a sentence: "read_jw con query=...".
+var namedArg = regexp.MustCompile(`^(?:[a-z_]+\s+){0,3}[a-z_]+\s*[:=]`)
+
+// looksLikeToolCall reports whether this reply is a tool call the parsers could
+// not read. A real tool name has to be in it, followed by a bracket or by a
+// written argument: an ordinary sentence with an equals sign in it is still
+// speech, and so is one that merely says what it is about to read.
+func looksLikeToolCall(content string) bool {
+	for _, m := range snakeWord.FindAllStringIndex(content, -1) {
+		if resolveTool(content[m[0]:m[1]]) == "" {
+			continue
+		}
+		rest := strings.TrimLeft(content[m[1]:], " \t")
+		if strings.HasPrefix(rest, "(") || namedArg.MatchString(rest) {
+			return true
+		}
+	}
+	return false
 }
 
 var textCall = regexp.MustCompile(`(?s)^\s*(?:<tool_call>)?\s*([a-z_]+)\s*\(?\s*(\{.*?\})?\s*\)?\s*(?:</tool_call>)?\s*$`)

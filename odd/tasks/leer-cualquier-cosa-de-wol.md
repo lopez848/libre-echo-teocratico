@@ -182,6 +182,13 @@ S19 Registrar lo que oyo y el primer escalon de la busqueda (log del aparato,
    registraba, asi que cuando leyo el documento equivocado no se sabia con
    que palabras habia buscado.
 
+S20 Nunca hablar una llamada que no se pudo leer (log del aparato, 2026-11-29;
+   verificado en el codigo). Ampliar lo que se reconoce nunca impidio que una
+   llamada NO reconocida llegue al parlante: cuando `textToolCall` falla, el
+   contenido pasa directo a `cleanSpeech` y se habla. El dueño lo oyo dos
+   veces. Una respuesta con la forma de una llamada no es una respuesta: el
+   puente pregunta en vez de leerla.
+
 S4 Decir lo que encontro. Antes de leer, el parlante dice en una frase que
    publicacion abrio. Si no encuentra nada, lo dice y no inventa. Las
    publicaciones y los años salen de lo que devuelve wol, nunca de la
@@ -336,6 +343,17 @@ T19 [S19] registrar lo que oyo y el escalon 0 — ruta inline.
     binario desplegado contiene `turn %q done in` y las pruebas en vivo
     muestran `wol search step 0: ...`. `go vet` limpio y
     `go test -race ./...` en verde (24.2 s).
+
+T20 [S20] guardia que se niega a hablar una llamada no reconocida — ruta
+    inline.
+    [x] hecho (2026-11-29). `looksLikeToolCall`, `snakeWord` y `namedArg` en
+    `main.go`; se aplica antes de `cleanSpeech` y responde
+    "No te entendi bien. ¿Que quieres que haga?". RED:
+    `TestAToolCallThatDoesNotParseIsNeverSpoken` fallo con
+    `looksLikeToolCall("read_jw con query=") = false, want true: it would be
+    spoken`. GREEN: pasa, con cuatro frases normales que siguen hablandose
+    (incluida una con "="). `go vet` limpio, `go test -race ./...` en verde
+    (24.1 s), desplegado y `running=installed`.
 
 ## Log
 
@@ -545,3 +563,32 @@ L16 2026-11-29. "ya lo pedi otra vez, revisa los logs" (tras el despliegue de
    respuesta son 30 s y el microfono lo abre agentd, no el puente, asi que la
    sospecha es el reconocedor; el registro de lo que oyo (S19) es lo que
    permitira decidirlo en el proximo intento.
+
+L17 2026-11-29. "dile a opencode donde se equivoco para q trabaje en eso" y
+   "y tambien quiero q tu mismo hagas tu investigacion a ver si encuentras la
+   solucion comparado con el resto". Cuatro agentes (Claude, Codex con luna,
+   Gentle Shell con DeepSeek, opencode) investigaron el mismo brief sin
+   restricciones, mas mi propia investigacion escrita antes de leer la de
+   ellos. Resultados en
+   `scratchpad/investigacion-voz/`. Lo medido y verificado:
+   - El modelo del reconocedor ES `surus-ai/zipformer-30m-es-rioplatense-
+     streaming`, identificado por los tamaños exactos de los cuatro archivos
+     (36 069 310 / 540 688 / 259 417 / 5 212). Su propia tarjeta publica
+     20.10 % de WER en español general limpio contra 5.67 % en rioplatense:
+     el aparato no escucha mal por configuracion, escucha mal por precision, y
+     el dueño esta fuera del dialecto para el que se especializo.
+   - Los hotwords de sherpa-onnx son campos de `OnlineRecognizerConfig` y
+     exigen `modified_beam_search`; `libreecho-sttd` solo expone --socket,
+     --model-dir y --threads, asi que no hay forma de activarlos sin parchear
+     el daemon. Cambiar el directorio del modelo tampoco los habilita.
+   - El micrófono del aparato: `Mic PGA Switch` On, `PGA Level Volume` 0 de
+     0-95, AGC izquierdo y derecho Off, `ADC Level Volume` 24 de 0-64,
+     `ADC_A Digital Volume` 88 de 0-104. Leido, nunca modificado.
+   - Rechazado con evidencia: que el ejemplo literal de `wol_tools.go:296` sea
+     un riesgo (es la respuesta de ayuda, que se lee a proposito, no el prompt
+     del modelo), y que Moonshine sirva (es offline y no transducer, asi que
+     no admite hotwords ni entra en este directorio).
+   Pendiente de decision del dueño: autorizar la prueba de la API de jw.org
+   (dos de los cinco fuimos bloqueados por el clasificador al mandar la
+   cabecera `Authorization`) y autorizar una medicion de amplitud del
+   micrófono, que graba su casa.

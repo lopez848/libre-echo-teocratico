@@ -344,3 +344,35 @@ func TestTextToolCallWrittenLikeCode(t *testing.T) {
 		}
 	}
 }
+
+// TestAToolCallThatDoesNotParseIsNeverSpoken closes the hole every parser fix
+// so far left open: widening what parses never stopped an UNPARSED tool call
+// from reaching the speaker. The owner heard one twice. A reply shaped like a
+// call is never an answer, so the bridge asks instead of reading it aloud.
+func TestAToolCallThatDoesNotParseIsNeverSpoken(t *testing.T) {
+	for _, said := range []string{
+		`read_jw(query="Qué hacer cuando la soledad duele"`,
+		`read_jw con query=`,
+		`set_timer(minutes=`,
+		`Voy a usar read_jw(query="algo", publication=)`,
+	} {
+		if _, _, ok := textToolCall(said); ok {
+			t.Fatalf("textToolCall(%q) parsed; this test is for the ones that do not", said)
+		}
+		if !looksLikeToolCall(said) {
+			t.Errorf("looksLikeToolCall(%q) = false, want true: it would be spoken", said)
+		}
+	}
+	// Ordinary speech must still be spoken, including a sentence that merely
+	// mentions reading or an equals sign.
+	for _, said := range []string{
+		"Voy a leer Tras las huellas de los incas, de Despertad.",
+		"No encontré nada en jw.org con ese nombre.",
+		"La respuesta es que dos más dos = cuatro.",
+		"Listo.",
+	} {
+		if looksLikeToolCall(said) {
+			t.Errorf("looksLikeToolCall(%q) = true, want false: it would be swallowed", said)
+		}
+	}
+}
