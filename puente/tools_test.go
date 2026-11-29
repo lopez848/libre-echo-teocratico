@@ -282,3 +282,31 @@ func TestSSESplitsLongRepliesIntoSmallEvents(t *testing.T) {
 		t.Fatalf("events=%d reassembled ok=%v", events, got.String() == Speakable(long))
 	}
 }
+
+// The model sometimes writes the call as prose instead of emitting it, and
+// the owner heard the speaker say «read_jw con query=...» out loud. A call
+// written that way must be executed, not spoken.
+func TestTextToolCallWrittenAsProse(t *testing.T) {
+	cases := map[string]string{
+		`read_jw con query="ideas para superar la soledad"`:                       `read_jw|{"query":"ideas para superar la soledad"}`,
+		`read_jw query="Centrarse en los demás"`:                                  `read_jw|{"query":"Centrarse en los demás"}`,
+		`read_jw con query="Qué es el asma" y publication="Despertad" year="1990"`: `read_jw|{"publication":"Despertad","query":"Qué es el asma","year":"1990"}`,
+		`read_jw con query=“Centrarse en los demás”`:                              `read_jw|{"query":"Centrarse en los demás"}`,
+		`set_volume con level=30`:                                                 `set_volume|{"level":"30"}`,
+	}
+	for in, want := range cases {
+		n, a, ok := textToolCall(in)
+		if !ok || n+"|"+a != want {
+			t.Errorf("textToolCall(%q)=%q,%q,%v want %q", in, n, a, ok, want)
+		}
+	}
+	for _, in := range []string{
+		"Ese artículo se llama así porque habla de la soledad.",
+		"read_jw no encontró nada con ese nombre.",
+		"unknown_tool con query=\"x\"",
+	} {
+		if n, a, ok := textToolCall(in); ok {
+			t.Errorf("%q must not be a tool call, got %q %q", in, n, a)
+		}
+	}
+}

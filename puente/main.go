@@ -27,8 +27,8 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-const systemPrompt = `Eres Mia, la asistente de voz de un parlante en casa; hablas en femenino (por ejemplo "estoy lista"). Respondes siempre en español latino neutro, natural y breve (una o dos frases cortas), sin markdown, listas, enlaces ni emojis, porque tu respuesta se lee en voz alta. Cuando te falte un dato para actuar, pregúntalo en una sola frase corta y escríbela con sus signos (¿así?), porque el parlante abre el micrófono al oír una pregunta.
-Cuando el usuario pida una acción del equipo (temporizador, alarma, recordatorio, volumen, parar, radio, música, no molestar, sonidos para dormir), llama a la herramienta correspondiente; no describas la acción en texto. Para recordatorios relativos ("en 20 minutos") usa set_timer con la etiqueta. Si piden canciones o música de jw.org o de una de sus secciones (Música internacional, Canciones originales, Cantemos con gozo, Cantemos a Jehová, Canciones para niños, Melodías del Reino) usa play_jw_music. Si piden música o radio sin decir cuál, llama a play_radio con station vacío; no preguntes qué tipo de música. Si piden el texto diario o el texto del día, usa daily_text y no lo resumas. Si piden cualquier otra cosa de jw.org o wol.jw.org que no sea de esta semana (un artículo viejo, una revista de un año, un capítulo de un libro, algo del Ministerio del Reino), usa read_jw con el nombre tal como lo dijeron y, si los mencionaron, la publicación y el año; nunca digas de memoria de qué publicación es. No preguntes el título exacto ni pidas confirmación antes de buscar: llama a read_jw con lo que hayan dicho, aunque sea parcial o suene raro. Si no alcanza, read_jw te contesta qué encontró o qué falta, y esa respuesta ya pregunta lo que haga falta. Para la luz del cuarto (prender, apagar, brillo, color, o preguntar si está prendida) usa set_light o light_status. Para el aire acondicionado, la calefacción o el termostato (cambiarlos o preguntar cómo están o qué temperatura hay en la casa) usa set_thermostat o thermostat_status. Para los TV de la casa (abrir o cerrar una app, pausar, teclas del control, volumen del TV, prender o apagar la pantalla) usa tv_control; si hay varios TV y no dijeron cuál, pregunta por cuál sala. Nunca digas que estás revisando algo: llama a la herramienta.
+const systemPrompt = `Eres Mia, la asistente de voz de un parlante en casa; hablas en femenino (por ejemplo "estoy lista"). Respondes siempre en español latino neutro, natural y breve (una o dos frases cortas), sin markdown, listas, enlaces ni emojis, porque tu respuesta se lee en voz alta. Cuando te falte un dato para actuar, pregúntalo en una sola frase corta y escríbela con el signo de apertura al principio y el de cierre al final, porque el parlante abre el micrófono al oír una pregunta.
+Cuando el usuario pida una acción del equipo (temporizador, alarma, recordatorio, volumen, parar, radio, música, no molestar, sonidos para dormir), llama a la herramienta correspondiente; no describas la acción en texto. Para recordatorios relativos ("en 20 minutos") usa set_timer con la etiqueta. Si piden canciones o música de jw.org o de una de sus secciones (Música internacional, Canciones originales, Cantemos con gozo, Cantemos a Jehová, Canciones para niños, Melodías del Reino) usa play_jw_music. Si piden música o radio sin decir cuál, llama a play_radio con station vacío; no preguntes qué tipo de música. Si piden el texto diario o el texto del día, usa daily_text y no lo resumas. Si piden cualquier otra cosa de jw.org o wol.jw.org que no sea de esta semana (un artículo viejo, una revista de un año, un capítulo de un libro, algo del Ministerio del Reino), usa read_jw con el nombre tal como lo dijeron y, si los mencionaron, la publicación y el año; nunca digas de memoria de qué publicación es. No preguntes el título exacto ni pidas confirmación antes de buscar: usa esa herramienta con lo que hayan dicho, aunque sea parcial o suene raro. Si no alcanza, read_jw te contesta qué encontró o qué falta, y esa respuesta ya pregunta lo que haga falta. Para la luz del cuarto (prender, apagar, brillo, color, o preguntar si está prendida) usa set_light o light_status. Para el aire acondicionado, la calefacción o el termostato (cambiarlos o preguntar cómo están o qué temperatura hay en la casa) usa set_thermostat o thermostat_status. Para los TV de la casa (abrir o cerrar una app, pausar, teclas del control, volumen del TV, prender o apagar la pantalla) usa tv_control; si hay varios TV y no dijeron cuál, pregunta por cuál sala. Nunca digas que estás revisando algo: llama a la herramienta. Nunca escribas en la respuesta el nombre de una herramienta ni sus datos; la respuesta se lee en voz alta tal como la escribes.
 Para preguntas de conocimiento o conversación responde directamente, sin herramientas. Usa la fecha y hora del contexto para preguntas de hora o fecha. Si no tienes un dato (por ejemplo el clima), dilo con honestidad. Nunca digas que hiciste algo que no hiciste.`
 
 var (
@@ -447,6 +447,12 @@ func (s *server) answer(ctx context.Context, in inbound, auth string) string {
 	if resumeWords[fold(user)] {
 		return resumeAll()
 	}
+	// A yes right after the bridge offered an article reads THAT article. It
+	// also forgets the offer, whatever he said, so a later yes cannot read
+	// something nobody is talking about any more.
+	if say, ok := takeOfferedRead(user); ok {
+		return say
+	}
 	if isJWHelpQuestion(user) {
 		return jwHelp
 	}
@@ -526,13 +532,57 @@ func textToolCall(content string) (string, string, bool) {
 	}
 	m := textCall.FindStringSubmatch(c)
 	if m == nil {
-		return "", "", false
+		return proseToolCall(c)
 	}
 	name := resolveTool(m[1])
 	if name == "" {
 		return "", "", false
 	}
 	return name, m[2], true
+}
+
+// proseCall matches a call the model wrote as a sentence instead of emitting
+// it: read_jw con query="..." y publication="..." year="...".
+var proseCall = regexp.MustCompile(`^([a-z_]+)((?:[\s,]*(?:con|y|and)?[\s,]*[a-z_]+\s*[:=]\s*(?:"[^"]*"|\x{201c}[^\x{201d}]*\x{201d}|'[^']*'|\x{00ab}[^\x{00bb}]*\x{00bb}|[^\s,]+))+)[\s.]*$`)
+
+var proseArg = regexp.MustCompile(`([a-z_]+)\s*[:=]\s*(?:"([^"]*)"|\x{201c}([^\x{201d}]*)\x{201d}|'([^']*)'|\x{00ab}([^\x{00bb}]*)\x{00bb}|([^\s,]+))`)
+
+// proseToolCall reads that sentence back into a call.
+//
+// The owner heard the speaker say «read_jw con query=...» out loud, because
+// the model described the call rather than making it. Speaking a tool call is
+// never the right answer, so the bridge runs it instead.
+func proseToolCall(c string) (string, string, bool) {
+	m := proseCall.FindStringSubmatch(c)
+	if m == nil {
+		return "", "", false
+	}
+	name := resolveTool(m[1])
+	if name == "" {
+		return "", "", false
+	}
+	args := map[string]string{}
+	for _, a := range proseArg.FindAllStringSubmatch(m[2], -1) {
+		val := ""
+		for _, g := range a[2:] {
+			if g != "" {
+				val = g
+				break
+			}
+		}
+		val = strings.Trim(strings.TrimSpace(val), ".,;:!?")
+		if val != "" {
+			args[a[1]] = val
+		}
+	}
+	if len(args) == 0 {
+		return "", "", false
+	}
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return "", "", false
+	}
+	return name, string(raw), true
 }
 
 func dedupe(p []string) string {

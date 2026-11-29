@@ -23,7 +23,7 @@ type fakeAdbd struct {
 	wantPair  bool // the first signature is unknown: ask for the key line
 	token     []byte
 	signedTok []byte // AUTH SIGNATURE data received
-	gotPub    []byte // the public key line received, when wantPair was set
+	gotPub    []byte // the public key line received, when wantPair was set (mu)
 	mutePub   bool   // after the key line, say nothing: the dialog is still up
 	served    []string
 	shellOut  func(cmd string, out func(string))
@@ -45,6 +45,14 @@ func newFakeAdbd(t *testing.T, wantAuth bool) *fakeAdbd {
 	go f.serve()
 	t.Cleanup(func() { _ = ln.Close() })
 	return f
+}
+
+// pub is the public key line the fake received. With mutePub the serving
+// goroutine is still alive while the test reads it, so it goes through mu.
+func (f *fakeAdbd) pub() []byte {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.gotPub
 }
 
 func (f *fakeAdbd) addr() string {
@@ -107,7 +115,9 @@ func (f *fakeAdbd) handle(c net.Conn) {
 				}
 				sendMsg(c, mkMsg(cmdCNXN, adbVersion, adbMaxData, []byte("device::ok")))
 			case adbAuthPub:
+				f.mu.Lock()
 				f.gotPub = append([]byte(nil), m.data...)
+				f.mu.Unlock()
 				if f.mutePub { // nobody accepted the dialog yet
 					continue
 				}
@@ -218,10 +228,11 @@ func TestADBUnknownKeySendsPubline(t *testing.T) {
 		t.Fatalf("connect: %v", err)
 	}
 	defer c.Close()
-	if len(f.gotPub) == 0 {
+	pub := f.pub()
+	if len(pub) == 0 {
 		t.Fatal("no public key line was sent")
 	}
-	line := string(bytes.TrimRight(f.gotPub, "\x00"))
+	line := string(bytes.TrimRight(pub, "\x00"))
 	sp := strings.LastIndexByte(line, ' ')
 	if sp < 0 {
 		t.Fatal("public key line has no user part")
@@ -277,7 +288,7 @@ func TestADBPairingDialogPending(t *testing.T) {
 	if d := time.Since(t0); d > 3*time.Second {
 		t.Errorf("waited %v for the dialog, want about %v", d, adbPairWait)
 	}
-	if len(f.gotPub) == 0 {
+	if len(f.pub()) == 0 {
 		t.Error("the public key line never reached the TV")
 	}
 }

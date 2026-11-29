@@ -101,6 +101,20 @@ S10 El Indice no se lee (del log del aparato, 2026-11-29). El puente leyo
    "Qué es el asma", de ¡Despertad! 1990. El Indice queda fuera de los
    candidatos, tanto en la busqueda normal como en la amplia.
 
+S11 Un "si" lee lo que el puente acaba de ofrecer (del log del aparato,
+   2026-11-29). Despues de "No encontre ese nombre exacto. ¿Quieres
+   Centrarse en los demas?" el dueno contesto que si, y el modelo pregunto
+   "¿Que quieres hacer con ese articulo?" en vez de leerlo. El puente
+   recuerda el articulo que ofrecio y un "si" pelado lo abre sin volver a
+   preguntarle al modelo. Cualquier otra respuesta olvida la oferta.
+
+S12 Una llamada escrita en prosa se ejecuta, no se dice en voz alta (del log
+   del aparato, 2026-11-29). El parlante dijo literalmente
+   `read_jw con query="ideas para superar la soledad centrarse e...`, dos
+   veces. Tambien dijo "¿Que quieres hacer con ese articulo ¿asi?",
+   copiando el ejemplo "(¿asi?)" del prompt. Las dos frases que el modelo
+   imito salen del prompt, y una llamada escrita asi se ejecuta.
+
 S4 Decir lo que encontro. Antes de leer, el parlante dice en una frase que
    publicacion abrio. Si no encuentra nada, lo dice y no inventa. Las
    publicaciones y los años salen de lo que devuelve wol, nunca de la
@@ -139,6 +153,20 @@ T4 [S1] desplegar y leer el articulo del pedido — ruta inline.
     "buses":{"announcement":true}}`, y en el log
     `follow-up: not armed, the bridge is reading or playing something`, que es
     el arreglo de S7 evitando el corte.
+T12 [S12] ejecutar la llamada escrita en prosa — ruta inline.
+    [x] hecho (2026-11-29). `proseToolCall` en `main.go`, mas el prompt sin
+    las dos frases que el modelo copiaba ("(¿asi?)" y "llama a read_jw
+    con...") y con la orden de no escribir nunca el nombre de una herramienta.
+    RED: `TestTextToolCallWrittenAsProse` con los cinco casos devolvia
+    `"","",false`. GREEN: esa prueba mas las nueve formas que ya existian.
+
+T11 [S11] leer lo ofrecido cuando dice que si — ruta inline.
+    [x] hecho (2026-11-29). `offeredRead`/`jwOffer`/`takeOfferedRead` y
+    `readWOLHit` en `wol_tools.go`, enganchado en `answer`. RED:
+    `TestYesToAnOfferNeverReachesTheModel` devolvia la pregunta del modelo.
+    GREEN: 4 pruebas (si lee, cualquier otra cosa olvida, una oferta vieja no
+    se lee, y la pregunta recuerda lo que ofrecio).
+
 T10 [S10] dejar el Indice fuera — ruta inline.
     [x] hecho (2026-11-29). `wolUnreadable` en `wolfind.go`, aplicado en
     `rankWOLHits` y en `FindLoose`. RED: las dos pruebas devolvian la entrada
@@ -299,3 +327,18 @@ L10 2026-11-29. Sexto intento del dueno, con otro tema. Dos lecturas salieron
    T10). La funcion ya sirve para cualquier publicacion: en esta tanda leyo
    de ¡Despertad! 1990 y antes de ¡Despertad! 1989 y del Ministerio del Reino
    2011.
+
+L11 2026-11-29. Septimo intento del dueno. El log muestra la busqueda amplia
+   funcionando ("wol loose search: \"centrarse\", 40 results, offering
+   \"Centrarse en los demas\""), y despues dos defectos, los dos del prompt:
+   el parlante dijo en voz alta `read_jw con query="..."` dos veces, porque el
+   prompt le ordenaba "llama a read_jw con lo que hayan dicho", y pregunto
+   "¿Que quieres hacer con ese articulo ¿asi?", copiando el ejemplo
+   "(¿asi?)". De ahi S12/T12. El turno perdido antes de eso fue el "si" a
+   la oferta, que el modelo no supo leer: de ahi S11/T11, que ya no consulta
+   al modelo para un si.
+   Desplegado con el mezclador en `"state":"idle"` y `service.puente=running`.
+   Verificado: `go test -race ./...` entero en verde (24,5 s), `go vet`
+   limpio, compilacion ARM. De camino se arreglo una carrera vieja en el
+   doble de pruebas de adbd (`adb_test.go`), que dejaba rojo todo
+   `-race ./...` y habria tapado una carrera de verdad.

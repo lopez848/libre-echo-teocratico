@@ -688,3 +688,92 @@ func TestFindLooseLeavesTheIndexOut(t *testing.T) {
 		}
 	}
 }
+
+// When the bridge offers an article ("¿Quieres Centrarse en los demás?"), a
+// plain "sí" has to read THAT article. Leaving it to the model cost the owner
+// two turns on the device (log, 2026-11-29): it asked what he wanted to do
+// with the article and then said the tool call out loud.
+func TestYesReadsTheArticleItJustOffered(t *testing.T) {
+	jwReadingServer(t, fakeWOLSite(t, nil))
+	jwOffer.remember(wolHit{
+		Title: "¿Qué tal si sale a predicar los domingos?",
+		Doc:   202011166,
+		Ref:   "km 5/11 pág. 2 - Ministerio del Reino 2011",
+	})
+	got, ok := takeOfferedRead("sí")
+	if !ok {
+		t.Fatalf("a plain yes did not take the offer, answer %q", got)
+	}
+	if !strings.Contains(got, "predicar los domingos") || !strings.Contains(got, "Ministerio del Reino 2011") {
+		t.Errorf("answer %q must name the article it offered and its publication", got)
+	}
+	if _, ok := takeOfferedRead("sí"); ok {
+		t.Error("the same offer was read twice")
+	}
+}
+
+// Anything that is not a yes forgets the offer: it answered the question the
+// bridge asked, and a later yes must not read an article nobody is talking
+// about any more.
+func TestAnythingButYesForgetsTheOffer(t *testing.T) {
+	jwReadingServer(t, fakeWOLSite(t, nil))
+	jwOffer.remember(wolHit{Title: "Centrarse en los demás", Doc: 202011166})
+	if got, ok := takeOfferedRead("no, el del Ministerio del Reino"); ok {
+		t.Fatalf("read %q for an answer that was not a yes", got)
+	}
+	if _, ok := takeOfferedRead("sí"); ok {
+		t.Error("the offer survived an answer that changed the subject")
+	}
+}
+
+// An offer from minutes ago is not an answer to anything.
+func TestAStaleOfferIsNotRead(t *testing.T) {
+	jwReadingServer(t, fakeWOLSite(t, nil))
+	jwOffer.remember(wolHit{Title: "Centrarse en los demás", Doc: 202011166})
+	jwOffer.Now = func() time.Time { return time.Now().Add(10 * time.Minute) }
+	t.Cleanup(func() { jwOffer.Now = nil })
+	if got, ok := takeOfferedRead("sí"); ok {
+		t.Fatalf("read %q for an offer made ten minutes earlier", got)
+	}
+}
+
+// The question the bridge asks must leave the offer behind, or the yes has
+// nothing to take.
+func TestOfferingAnArticleRemembersIt(t *testing.T) {
+	search, err := os.ReadFile("testdata/wol-search-domingos.html")
+	if err != nil {
+		t.Fatalf("fixture: %v", err)
+	}
+	article, err := os.ReadFile("testdata/wol-km-201105-article.html")
+	if err != nil {
+		t.Fatalf("fixture: %v", err)
+	}
+	// wol finds nothing for the whole phrase and plenty for one word, which
+	// is what sent the bridge down the offer path on the device.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/wol/s/") {
+			if strings.Contains(strings.TrimSpace(r.URL.Query().Get("q")), " ") {
+				_, _ = w.Write([]byte("<html><body><p>Sin resultados</p></body></html>"))
+				return
+			}
+			_, _ = w.Write(search)
+			return
+		}
+		_, _ = w.Write(article)
+	}))
+	defer srv.Close()
+
+	jwReadingServer(t, &JW{HTTP: srv.Client(), WOLBase: srv.URL})
+	jwOffer.clear()
+	got := readFromJW("una idea para predicar", "", "")
+	if !strings.Contains(got, "¿Quieres") {
+		t.Fatalf("answer %q: the bridge should have offered the article it did find", got)
+	}
+	hit, ok := jwOffer.take()
+	if !ok {
+		t.Fatalf("the bridge offered %q and remembered nothing", got)
+	}
+	if !strings.Contains(got, hit.Title) {
+		t.Errorf("it offered %q out loud but remembered %q", got, hit.Title)
+	}
+}

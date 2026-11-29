@@ -414,6 +414,13 @@ func (c *capturingUpstream) body(i int) string {
 	return c.bodies[i]
 }
 
+// count is how many times the model was asked anything.
+func (c *capturingUpstream) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.bodies)
+}
+
 func voiceTurn(t *testing.T, s *server, text string) string {
 	t.Helper()
 	b, _ := json.Marshal(text)
@@ -820,5 +827,26 @@ func TestChatForgetsTheConversationWhenItEnds(t *testing.T) {
 	}
 	if len(sent.Messages) != 2 {
 		t.Fatalf("sent %d messages, want system + the turn: %+v", len(sent.Messages), sent.Messages)
+	}
+}
+
+// A yes to an offered article must be answered by the bridge itself. Asking
+// the model again is what produced "¿Qué quieres hacer con ese artículo?" and
+// then the tool call spoken out loud (device log, 2026-11-29).
+func TestYesToAnOfferNeverReachesTheModel(t *testing.T) {
+	up := &capturingUpstream{replies: []string{"¿Qué quieres hacer con ese artículo?"}}
+	s, _ := followServer(t, up)
+	jwReadingServer(t, fakeWOLSite(t, nil))
+	jwOffer.remember(wolHit{
+		Title: "¿Qué tal si sale a predicar los domingos?",
+		Doc:   202011166,
+		Ref:   "km 5/11 pág. 2 - Ministerio del Reino 2011",
+	})
+	body := voiceTurn(t, s, "sí")
+	if !strings.Contains(body, "predicar los domingos") {
+		t.Fatalf("answer %q does not read the article it offered", body)
+	}
+	if n := up.count(); n != 0 {
+		t.Errorf("the model was asked %d times for a plain yes", n)
 	}
 }

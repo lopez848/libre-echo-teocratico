@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -353,6 +354,101 @@ func playMorningWorship(mode string) string {
 	return "Poniendo adoraciones matutinas en orden aleatorio. Empieza " + spoken(first.Title) + "."
 }
 
+// jwOffer is the article the bridge last offered to read out loud.
+//
+// When it offers one ("¿Quieres Centrarse en los demás?"), a plain "sí" has
+// to read THAT article. Leaving the yes to the model cost the owner two turns
+// on the device: it asked what he wanted to do with the article, and then
+// said the tool call out loud instead of making it.
+var jwOffer = &offeredRead{Window: 90 * time.Second}
+
+// offeredRead remembers one offer for as long as the answer to it can still
+// arrive.
+type offeredRead struct {
+	mu  sync.Mutex
+	hit wolHit
+	at  time.Time
+
+	Window time.Duration
+	Now    func() time.Time // the tests move time
+}
+
+func (o *offeredRead) now() time.Time {
+	if o.Now != nil {
+		return o.Now()
+	}
+	return time.Now()
+}
+
+func (o *offeredRead) remember(hit wolHit) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.hit, o.at = hit, o.now()
+}
+
+func (o *offeredRead) clear() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.hit, o.at = wolHit{}, time.Time{}
+}
+
+// take hands the offer over once and forgets it, whatever the answer turns
+// out to be: an offer is about the question just asked, not about the rest of
+// the conversation.
+func (o *offeredRead) take() (wolHit, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	hit, at := o.hit, o.at
+	o.hit, o.at = wolHit{}, time.Time{}
+	if hit.Doc == 0 || at.IsZero() || o.now().Sub(at) > o.Window {
+		return wolHit{}, false
+	}
+	return hit, true
+}
+
+// offerYes is every way the owner says yes to a question with one article in
+// it. Anything longer is a new request, not an answer.
+var offerYes = map[string]bool{
+	"si": true, "si por favor": true, "sip": true, "claro": true,
+	"claro que si": true, "dale": true, "bueno": true, "ok": true,
+	"okey": true, "esa": true, "ese": true, "ese mismo": true,
+	"esa misma": true, "ese si": true, "esa si": true, "correcto": true,
+	"exacto": true, "si quiero": true, "quiero ese": true, "quiero esa": true,
+	"leelo": true, "lee ese": true, "lee esa": true, "si leelo": true,
+	"afirmativo": true, "por favor": true, "aja": true, "eso": true,
+	"eso mismo": true, "si ese": true, "si esa": true,
+}
+
+// takeOfferedRead reads the article the bridge just offered when the answer
+// is a plain yes.
+func takeOfferedRead(user string) (string, bool) {
+	hit, ok := jwOffer.take()
+	if !ok || !offerYes[fold(user)] {
+		return "", false
+	}
+	if svc.JW == nil {
+		return "", false
+	}
+	logf("wol offer accepted: %q (%d)", hit.Title, hit.Doc)
+	return readWOLHit(hit), true
+}
+
+// readWOLHit opens one document wol named and reads it.
+func readWOLHit(hit wolHit) string {
+	ctx, cancel := wolCtx()
+	defer cancel()
+	r, err := svc.JW.Document(ctx, hit)
+	if err != nil {
+		logf("wol document %d (%q): %v", hit.Doc, hit.Title, err)
+		return "Encontré " + hit.Title + " pero no pude abrirlo."
+	}
+	say := "Voy a leer " + r.Title
+	if src := wolSource(hit.Ref); src != "" {
+		say += ", de " + src
+	}
+	return startReading(r, say+".", false)
+}
+
 // readFromJW searches wol for whatever the owner named and reads it.
 //
 // Unlike the other readings, nothing here is known in advance: the
@@ -374,12 +470,14 @@ func readFromJW(query, publication, year string) string {
 		// huellas") empties the search. Offer what is actually there rather
 		// than asking him to guess his own words again.
 		if near, lerr := svc.JW.FindLoose(ctx, query, publication, year); lerr == nil && len(near) > 0 {
+			jwOffer.remember(near[0])
 			say := "No encontré ese nombre exacto. ¿Quieres " + near[0].Title
 			if src := wolSource(near[0].Ref); src != "" {
 				say += ", de " + src
 			}
 			return say + "?"
 		}
+		jwOffer.clear()
 		return "No encontré nada en jw.org con ese nombre. ¿De qué publicación y de qué año es?"
 	}
 	// Several could be it and nothing he said settles it: ask instead of
@@ -388,22 +486,14 @@ func readFromJW(query, publication, year string) string {
 	// the model as history, and the full title travels with it.
 	if wolAmbiguous(found, wolQuery(query), publication, year) {
 		best := found[0]
+		jwOffer.remember(best)
 		say := "Encontré varios con ese nombre. ¿Quieres " + best.Title
 		if src := wolSource(best.Ref); src != "" {
 			say += ", de " + src
 		}
 		return say + "?"
 	}
-	hit := found[0]
-	r, err := svc.JW.Document(ctx, hit)
-	if err != nil {
-		logf("wol document %d (%q): %v", hit.Doc, hit.Title, err)
-		return "Encontré " + hit.Title + " pero no pude abrirlo."
-	}
-	say := "Voy a leer " + r.Title
-	if src := wolSource(hit.Ref); src != "" {
-		say += ", de " + src
-	}
-	return startReading(r, say+".", false)
+	jwOffer.clear()
+	return readWOLHit(found[0])
 }
 
