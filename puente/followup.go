@@ -146,6 +146,20 @@ func isQuestion(reply string) bool {
 	return strings.ContainsAny(reply, "?¿")
 }
 
+// followUpMaxMisses is how many times in a row the bridge may say it did not
+// understand and still open the microphone. Without a cap, a noisy room
+// would keep it opening forever.
+const followUpMaxMisses = 2
+
+// asksToRepeat reports whether a reply is the bridge saying it did not
+// understand. Those replies carry no question mark, but saying "no te
+// escuché bien" and then shutting the microphone is the rudest thing it can
+// do: it is exactly the moment the owner is about to say it again.
+func asksToRepeat(reply string) bool {
+	q := fold(reply)
+	return strings.HasPrefix(q, "no te escuche") || strings.HasPrefix(q, "no entendi")
+}
+
 // pendingQuestion remembers the turn that ended in a question.
 //
 // agentd sends one turn with no history, and the bridge builds the
@@ -157,8 +171,25 @@ type pendingQuestion struct {
 	asked  string // what the owner said
 	reply  string // the question the bridge answered with
 	at     time.Time
-	Window time.Duration      // how long an answer still belongs to it
-	Now    func() time.Time   // tests only
+	Window time.Duration    // how long an answer still belongs to it
+	Now    func() time.Time // tests only
+	misses int              // turns in a row the bridge did not understand
+}
+
+// miss counts one misheard turn in a row and returns the new count.
+func (p *pendingQuestion) miss() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.misses++
+	return p.misses
+}
+
+// heard clears the count: being understood gives the next bad turn its
+// chances back.
+func (p *pendingQuestion) heard() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.misses = 0
 }
 
 func (p *pendingQuestion) now() time.Time {

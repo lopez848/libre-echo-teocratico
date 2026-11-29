@@ -42,6 +42,19 @@ S3 Recordar la pregunta. agentd manda un solo turno, sin historial
    la pregunta que contesto) y lo incluye como historial real en el turno
    siguiente si llega dentro de 30 segundos. Se consume una vez y vence sola.
 
+S5 Seguir escuchando cuando no entiende (pedido del dueno el 2026-11-28:
+   "ahora haz que siga escuchando cuando no entiende"). Las respuestas en
+   que el puente dice que no entendio no llevan signo de interrogacion
+   ("No te escuché bien.", "No entendí qué hacer con la música.", "No
+   entendí la fecha del texto."), y son justo el momento en que el dueno va
+   a repetir. Cuentan como pregunta para abrir el microfono.
+   - El turno mal oido no destruye la pregunta que estaba contestando: se
+     vuelve a guardar el par, porque el dueno repite la respuesta, no toda
+     la conversacion.
+   - Tope de 2 veces seguidas (`followUpMaxMisses`). Sin tope, un cuarto
+     ruidoso dejaria el microfono abriendose sin fin. Entenderlo una vez
+     borra la cuenta.
+
 S4 Lo que no cambia. Un turno que no termina en pregunta no abre el
    microfono ni guarda nada. Las palabras de parada, los controles y la
    lectura en curso siguen igual que antes.
@@ -65,6 +78,12 @@ T3 [S1 S4] engancharlo en el handler de voz — ruta inline.
     GREEN: 5 pruebas sobre el handler, una de ellas prueba que el camino
     remoto (ntfy) no abre el microfono. Suite completa 19.9 s, `vet` limpio,
     cruzada a ARM.
+T5 [S5] seguir escuchando cuando no entiende — ruta inline.
+    [x] hecho (2026-11-28). `asksToRepeat`, `miss`/`heard` y el switch del
+    handler. RED: `undefined: asksToRepeat`, `undefined: followUpMaxMisses`.
+    GREEN: 5 pruebas, entre ellas la del tope y la de que la pregunta
+    sobrevive al turno mal oido. Suite completa 21 s, `vet` limpio, `-race`
+    limpio, desplegado.
 T4 [S1] desplegar en el Echo y probarlo con el dueno hablando — ruta inline.
     [x] hecho (2026-11-28). El dueno hablo y la cadena completa quedo en el
     log del aparato:
@@ -186,3 +205,16 @@ L6 2026-11-28. Funciona en el aparato real, con el log como prueba (ver T4).
    del aparato en cada turno de voz. Entro como herramienta de diagnostico
    porque la primera prueba fallida no dejo rastro; se puede quitar cuando el
    dueno lo pida.
+
+L7 2026-11-28. El dueno confirmo que dijo "sala", asi que el TV elegido fue
+   el correcto y no hay defecto ahi. Y pidio lo anotado en L6: "ahora haz
+   que siga escuchando cuando no entiende" (S5, T5).
+   Dos decisiones que no estaban en el pedido y se tomaron por riesgo:
+   el tope de 2 intentos seguidos, porque un cuarto ruidoso dejaria el
+   microfono abriendose sin fin; y conservar el par de la pregunta cuando el
+   turno no se entiende, porque si no el dueno repetiria "sala" y el modelo
+   ya no sabria de que.
+   Otra vez fueron mis falsos los que fallaron, no el codigo: dos pruebas
+   nuevas fallaron porque el aparato falso compartia el contador de "esta
+   hablando" entre turnos y del segundo en adelante nunca hablaba. Ahora
+   habla a rafagas, como el real.

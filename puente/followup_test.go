@@ -411,9 +411,10 @@ func followServer(t *testing.T, up *capturingUpstream) (*server, *atomic.Int32) 
 	s := &server{upstream: srv.URL, api: &fakeAPI{}, client: srv.Client(),
 		pending: &pendingQuestion{Window: time.Minute}}
 	s.follow = &followUpListener{
-		// The question plays for a couple of looks and then the room is
-		// quiet, which is what a real short reply does.
-		Speaking:  func() (bool, error) { return looks.Add(1) <= 2, nil },
+		// Speech comes in bursts: every reply plays for a look or two and
+		// then the room is quiet. A counter that only talks once would let
+		// the first turn through and starve every later one.
+		Speaking:  func() (bool, error) { return looks.Add(1)%8 < 2, nil },
 		Ask:       func() error { asked.Add(1); return nil },
 		Poll:      time.Millisecond,
 		StartWait: 200 * time.Millisecond,
@@ -535,4 +536,101 @@ func TestRemoteTurnNeverOpensTheMicrophone(t *testing.T) {
 	if got := asked.Load(); got != 0 {
 		t.Fatalf("a remote command opened the microphone %d times", got)
 	}
+}
+
+// Saying it did not understand is an invitation to repeat, so it must keep
+// listening even though those replies carry no question mark.
+func TestAsksToRepeatRecognizesTheBridgesOwnWords(t *testing.T) {
+	repeat := []string{
+		"No te escuché bien.",
+		"No entendí bien la orden, ¿me la repites?",
+		"No entendí qué hacer con la música.",
+		"No entendí la fecha del texto.",
+	}
+	for _, s := range repeat {
+		if !asksToRepeat(s) {
+			t.Errorf("asksToRepeat(%q) = false: the owner would have to say Alexa again", s)
+		}
+	}
+	plain := []string{"Listo.", "Abriendo youtube en el TV de Sala.", "Son las ocho.", ""}
+	for _, s := range plain {
+		if asksToRepeat(s) {
+			t.Errorf("asksToRepeat(%q) = true", s)
+		}
+	}
+}
+
+// A turn with nothing heard (the recognizer writes ".") answers "No te
+// escuché bien." without ever reaching the model.
+func TestChatListensAgainWhenItDidNotUnderstand(t *testing.T) {
+	up := &capturingUpstream{}
+	s, asked := followServer(t, up)
+	voiceTurn(t, s, ".")
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if asked.Load() == 1 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("the bridge said it did not understand and shut the microphone")
+}
+
+// Not understanding must not destroy the question being answered: the owner
+// repeats the answer, not the whole conversation.
+func TestChatKeepsTheQuestionWhenItDidNotUnderstand(t *testing.T) {
+	up := &capturingUpstream{replies: []string{"¿En cuál TV? Tengo configurado Sala y niños.", "Listo."}}
+	s, _ := followServer(t, up)
+	voiceTurn(t, s, "pon youtube")
+	voiceTurn(t, s, ".")    // nothing heard: answered without the model
+	voiceTurn(t, s, "sala") // the owner repeats the answer
+
+	var sent struct {
+		Messages []chatMessage `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(up.body(1)), &sent); err != nil {
+		t.Fatalf("second upstream request: %v (body %q)", err, up.body(1))
+	}
+	if len(sent.Messages) != 4 {
+		t.Fatalf("sent %d messages, want system + the original pair + the answer: %+v", len(sent.Messages), sent.Messages)
+	}
+	if !strings.Contains(sent.Messages[2].Content, "cuál TV") {
+		t.Errorf("message 2 = %+v, want the question that survived the misheard turn", sent.Messages[2])
+	}
+}
+
+// A noisy room must not keep the microphone opening forever.
+func TestChatStopsListeningAfterTooManyMisses(t *testing.T) {
+	up := &capturingUpstream{}
+	s, asked := followServer(t, up)
+	for i := 0; i < followUpMaxMisses+2; i++ {
+		voiceTurn(t, s, ".")
+		time.Sleep(40 * time.Millisecond)
+	}
+	if got := int(asked.Load()); got != followUpMaxMisses {
+		t.Fatalf("opened the microphone %d times for %d misheard turns, want %d",
+			got, followUpMaxMisses+2, followUpMaxMisses)
+	}
+}
+
+// Being understood again clears the count, so the next bad turn still gets
+// its chances.
+func TestChatForgivesTheMissesOnceItUnderstands(t *testing.T) {
+	up := &capturingUpstream{replies: []string{"Listo."}}
+	s, asked := followServer(t, up)
+	for i := 0; i < followUpMaxMisses; i++ {
+		voiceTurn(t, s, ".")
+		time.Sleep(40 * time.Millisecond)
+	}
+	voiceTurn(t, s, "sube el volumen") // understood: the count resets
+	time.Sleep(40 * time.Millisecond)
+	voiceTurn(t, s, ".")
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if int(asked.Load()) == followUpMaxMisses+1 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("after being understood the count was not cleared: %d openings", asked.Load())
 }
