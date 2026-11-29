@@ -66,8 +66,13 @@ T3 [S1 S4] engancharlo en el handler de voz — ruta inline.
     remoto (ntfy) no abre el microfono. Suite completa 19.9 s, `vet` limpio,
     cruzada a ARM.
 T4 [S1] desplegar en el Echo y probarlo con el dueno hablando — ruta inline.
-    [ ] en curso. Desplegado tres veces; la primera prueba de voz del dueno
-    fallo y descubrio el defecto de L5. Falta repetirla.
+    [x] hecho (2026-11-28). El dueno hablo y la cadena completa quedo en el
+    log del aparato:
+    `follow-up: armed, the bridge asked "¿En cuál TV? Tengo configurado Sala
+    y niños."` / `voice hold false` / `follow-up: listening for the answer` /
+    `turn done in 1820ms` / `"Abriendo youtube en el TV de Sala."`
+    Pregunto, esperó a callarse, abrio el microfono, oyo la respuesta sin
+    palabra de activacion y actuo.
 
 ## Log
 
@@ -170,3 +175,14 @@ L5 2026-11-28. El dueno probo y no funciono: "ya probe sigue sin funcionar
    after 14831ms` termina por silencio sostenido y no por agotar los 15 s, asi
    que el mezclador SI ve el habla de agentd y el criterio de L4.5 (exigir
    oir la pregunta) no es lo que lo rompia.
+
+L6 2026-11-28. Funciona en el aparato real, con el log como prueba (ver T4).
+   Dos cosas que el log deja ver y que no son parte de S1:
+   Primera, un turno anterior contesto "No te escuché bien." y el seguimiento
+   no se armo, porque esa frase no lleva signo de interrogacion. Es correcto
+   segun S2 pero discutible: cuando el aparato no entendio, lo natural es
+   que siga escuchando. Queda anotado, sin implementar: no lo pidio nadie.
+   Segunda, el log guarda ahora los primeros 60 caracteres de la respuesta
+   del aparato en cada turno de voz. Entro como herramienta de diagnostico
+   porque la primera prueba fallida no dejo rastro; se puede quitar cuando el
+   dueno lo pida.
