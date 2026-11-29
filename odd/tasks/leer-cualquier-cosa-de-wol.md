@@ -164,6 +164,24 @@ S17 Ejecutar tambien la llamada escrita como codigo (log del aparato,
    Una llamada a una herramienta nunca es una respuesta hablada: los
    parentesis se quitan y los pares de dentro se leen igual.
 
+S18 No leer un titulo que solo comparte UNA de sus palabras (log del aparato,
+   2026-11-29). Pidio el libro "disfruta de la vida para siempre" y el
+   parlante leyo "VIDA, de Perspicacia, volumen 2": esa palabra sola llenaba
+   el titulo entero, asi que puntuaba 100 % y quedaba como unico candidato de
+   40 resultados, es decir decisivo. Lo que decide es cuanto de lo que EL dijo
+   sostiene el titulo, nunca el largo del titulo. Medido en vivo: wol no
+   devuelve ese libro (19 resultados, todos documentos largos que contienen
+   esas palabras: "Sirviendo con vida eterna en mira", el Anuario 1987, notas
+   de Hebreos), asi que la unica respuesta honesta es decir que no lo
+   encontro.
+
+S19 Registrar lo que oyo y el primer escalon de la busqueda (log del aparato,
+   2026-11-29). El log solo traia la respuesta: con la misma pregunta repetida
+   tres veces ("¿que libro y año son esos") no habia forma de saber si lo
+   habia oido mal o si habia ignorado su respuesta. Y el escalon 0 no se
+   registraba, asi que cuando leyo el documento equivocado no se sabia con
+   que palabras habia buscado.
+
 S4 Decir lo que encontro. Antes de leer, el parlante dice en una frase que
    publicacion abrio. Si no encuentra nada, lo dice y no inventa. Las
    publicaciones y los años salen de lo que devuelve wol, nunca de la
@@ -296,6 +314,28 @@ T17 [S17] ejecutar la llamada escrita con parentesis — ruta inline.
     `textToolCall("read_jw(query=\"Que hacer cuando la soledad duele\", ...)")
     did not recognize a call`. GREEN: la prueba pasa, `go vet` limpio y
     `go test -race ./...` en verde (25.6 s).
+
+T18 [S18] exigir dos de sus palabras antes de que un titulo sea candidato —
+    ruta inline.
+    [x] hecho (2026-11-29). En `wolTitleScore` la condicion
+    `(len(titleWords) > 2 && matched < 2)` paso a `matched < 2`: el largo del
+    titulo ya no excusa a un titulo de una palabra. RED:
+    `TestAOneWordTitleIsNotTheAnswerToSeveralWords` fallo con
+    `rankWOLHits kept 1 candidate(s), want none: "VIDA"`.
+    GREEN: pasa, y la prueba en vivo
+    `TestWOLLiveSaysNothingWhenTheBookIsNotThere` recorre la escalera entera
+    (19, 40, 40, 40 resultados; 0 candidatos en los cuatro escalones) y
+    termina en "nothing found". Las tres pruebas en vivo anteriores siguen en
+    verde con el filtro mas estricto (WOL_LIVE=1).
+
+T19 [S19] registrar lo que oyo y el escalon 0 — ruta inline.
+    [x] hecho (2026-11-29). `FindCandidates` registra todos los escalones,
+    incluido el 0; la linea normal del turno pasó a
+    `turn %q done in %dms` con lo que oyo acortado a 60 caracteres (el modo
+    `verbose` ya lo traia, pero esta apagado). Comprobacion estructural: el
+    binario desplegado contiene `turn %q done in` y las pruebas en vivo
+    muestran `wol search step 0: ...`. `go vet` limpio y
+    `go test -race ./...` en verde (24.2 s).
 
 ## Log
 
@@ -493,3 +533,15 @@ L15 2026-11-29. "sube los comits y mira los logs". Los 27 commits de
    build correcto y reiniciar: `service.puente=running`, `running=installed`.
    El unico defecto del log que ningun arreglo cubria era la llamada escrita
    con parentesis: queda en S17/T17.
+
+L16 2026-11-29. "ya lo pedi otra vez, revisa los logs" (tras el despliegue de
+   verdad). El log confirmo que el build nuevo corre: ya no aparece el
+   "¿asi?" hablado ni la llamada a la herramienta leida en voz alta. Dos
+   defectos nuevos salieron de ese log, los dos arreglados aqui: el titulo de
+   una palabra que se leyo como respuesta (S18/T18) y la ceguera del log
+   (S19/T19). Un tercer sintoma queda SIN resolver y sin causa probada: la
+   misma pregunta repetida y transcripciones de una sola palabra ("¿a que te
+   refieres con vasco", "¿a que te refieres con tener"). La ventana de
+   respuesta son 30 s y el microfono lo abre agentd, no el puente, asi que la
+   sospecha es el reconocedor; el registro de lo que oyo (S19) es lo que
+   permitira decidirlo en el proximo intento.

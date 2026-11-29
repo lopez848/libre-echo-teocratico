@@ -359,7 +359,12 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 	if verbose {
 		logf("turn %q -> %q (%dms)", lastUser(in.Messages), reply, time.Since(start).Milliseconds())
 	} else {
-		logf("turn done in %dms", time.Since(start).Milliseconds())
+		// What he said belongs in the log too. Only the reply was logged,
+		// so when the bridge asked the same question three times in a row
+		// there was no way to tell whether it had misheard him or ignored
+		// his answer (device log, 2026-11-29).
+		logf("turn %q done in %dms", shorten(lastUser(in.Messages), 60),
+			time.Since(start).Milliseconds())
 	}
 	head, rest := splitForAgentd(reply, agentdReplyMax)
 	if s.tail == nil {

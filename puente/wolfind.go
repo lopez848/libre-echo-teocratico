@@ -99,7 +99,13 @@ func wolTitleScore(title string, queryWords map[string]bool) (int, bool) {
 	}
 	score := matched * 100 / len(titleWords)
 	coversQuery := matched >= len(queryWords)
-	if !coversQuery && (score < 50 || (len(titleWords) > 2 && matched < 2)) {
+	// A title that holds just ONE of his words is a coincidence, not an
+	// answer, however short that title is. He asked for "disfruta de la vida
+	// para siempre" and the bridge read "VIDA", an entry of Perspicacia,
+	// because that single word filled the whole title and scored 100 %
+	// (device log, 2026-11-29). The length of the title was never the point:
+	// what decides is how much of what HE said the title holds.
+	if !coversQuery && (score < 50 || matched < 2) {
 		return 0, false
 	}
 	return score, true
@@ -416,12 +422,13 @@ func (j *JW) FindCandidates(ctx context.Context, query, publication, year string
 		}
 		hits := ParseWOLSearch(string(page))
 		ranked := narrowWOLHits(hits, query, publication, year)
-		if step > 0 {
-			// Say what was actually searched for: the log otherwise shows
-			// only what the owner said, and the steps are invisible.
-			logf("wol search step %d: %q, %d results, %d candidates",
-				step, ask, len(hits), len(ranked))
-		}
+		// Say what was actually searched for, the first step included. The
+		// log used to skip step 0, so when the bridge read the wrong
+		// document there was no way to tell what the owner had said: the
+		// words he used are only logged when nothing is found at all
+		// (device log, 2026-11-29).
+		logf("wol search step %d: %q, %d results, %d candidates",
+			step, ask, len(hits), len(ranked))
 		if len(ranked) > 0 {
 			return ranked, nil
 		}

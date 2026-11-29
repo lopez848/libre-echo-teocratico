@@ -1008,3 +1008,51 @@ func TestLadderEndsWithTheWildcardSearch(t *testing.T) {
 		}
 	}
 }
+
+// TestAOneWordTitleIsNotTheAnswerToSeveralWords covers what the owner heard on
+// 2026-11-29: he asked for the book "disfruta de la vida para siempre" and the
+// bridge read "VIDA", an entry of Perspicacia, out loud. One of his words
+// filled that whole title, so it scored 100 % and became the only candidate of
+// 40 results, which made it decisive.
+func TestAOneWordTitleIsNotTheAnswerToSeveralWords(t *testing.T) {
+	hits := []wolHit{
+		{Title: "VIDA", Ref: "Perspicacia para comprender las Escrituras, volumen 2", Doc: 1200002000},
+		{Title: "ETERNO", Ref: "Perspicacia para comprender las Escrituras, volumen 1", Doc: 1200001000},
+	}
+	if got := rankWOLHits(hits, "disfruta de la vida para siempre", "", ""); len(got) != 0 {
+		t.Fatalf("rankWOLHits kept %d candidate(s), want none: %q",
+			len(got), got[0].Title)
+	}
+	// The real book still has to win when wol returns it.
+	real := append([]wolHit{{
+		Title: "Disfruta de la vida para siempre",
+		Ref:   "Disfruta de la vida para siempre. Curso biblico interactivo",
+		Doc:   1102026000,
+	}}, hits...)
+	got := rankWOLHits(real, "disfruta de la vida para siempre", "", "")
+	if len(got) != 1 || got[0].Doc != 1102026000 {
+		t.Fatalf("rankWOLHits = %+v, want only the book 1102026000", got)
+	}
+}
+
+// TestWOLLiveSaysNothingWhenTheBookIsNotThere pins what the owner asked for on
+// 2026-11-29, the book "Disfruta de la vida para siempre". Measured on the
+// live site, wol's search does not return that book: the 19 results are long
+// documents that merely contain those words ("Sirviendo con vida eterna en
+// mira", the Anuario 1987, notes on Hebrews). Saying so is the only honest
+// answer. The bridge read "VIDA, de Perspicacia, volumen 2" instead, because a
+// one-word title filled by one of his words scored 100 %.
+func TestWOLLiveSaysNothingWhenTheBookIsNotThere(t *testing.T) {
+	if os.Getenv("WOL_LIVE") == "" {
+		t.Skip("live site not asked for: set WOL_LIVE=1")
+	}
+	j := &JW{HTTP: &http.Client{Timeout: 20 * time.Second}, WOLBase: "https://wol.jw.org"}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	hits, err := j.FindCandidates(ctx, "disfruta de la vida para siempre", "", "")
+	if err == nil {
+		t.Fatalf("FindCandidates returned %d candidate(s), want none: %q (%s)",
+			len(hits), hits[0].Title, hits[0].Ref)
+	}
+	t.Logf("not found, as it should be: %v", err)
+}
