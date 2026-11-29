@@ -25,6 +25,20 @@ S7. El Chromecast de la habitación ("Habitación principal", 192.168.1.233) ent
     por ADB si se puede habilitar; si no queda para una fase 2 por Cast (queda
     registrado como limitación confirmada del hardware).
 
+S8. El Chromecast (y cualquier Android TV que no deje entrar ADB) se controla
+    por el protocolo Android TV Remote v2, que no necesita opciones de
+    programador: emparejamiento en el puerto 6467 con un codigo de 6 digitos
+    que el aparato muestra en su pantalla, sesion de mandos en el 6466, ambas
+    sobre TLS con certificado de cliente propio del puente. El certificado y
+    su llave quedan en `/data/libreecho/local/` en modo 600 y valen para
+    siempre: se empareja una sola vez.
+S9. Cada TV del archivo de configuracion declara su transporte (`"transport"`:
+    `adb` por defecto, `remote`). `tv_control` enruta teclas, volumen,
+    encendido y abrir app al transporte del TV elegido. Lo que un transporte
+    no puede hacer se dice con palabras, no se falla en silencio: por `remote`
+    no existe listar o cerrar apps, porque el protocolo no lee los paquetes
+    instalados.
+
 ## Tasks
 
 T1 [S6] Verificar el protocolo de transporte ADB (fuente oficial) — inline.
@@ -61,6 +75,19 @@ T7 [S7] Emparejar del hardware real: TV de sala TCL (247) [x HECHO, aceptado
 T8 [S2,S6] Firma ADB al contrato real de adbd (SHA-1 prehasheado) — inline.
     [x] Hecho (L5). RED: "crypto/rsa: verification error". GREEN: suite
     completa + 6 comandos reales en el TCL, 0 errores.
+
+T10 [S8] protobuf minimo + certificado de cliente + emparejamiento (6467)
+    en puente/atv.go — inline, pruebas con un servidor de emparejamiento falso.
+    [ ] pendiente.
+T11 [S8] sesion de mandos (6466): configure, set_active, start, ping/pong,
+    teclas, volumen y abrir app por enlace — inline, pruebas con servidor falso.
+    [ ] pendiente.
+T12 [S9] enrutar tv_control por transporte y cargar `"transport"` del JSON;
+    arreglar el voseo de `tvHelp` (regla del dueno: nunca voseo) — inline.
+    [ ] pendiente.
+T13 [S8] emparejar el Chromecast real y desplegar en el Echo — necesita al
+    dueno frente a la pantalla para leer el codigo de 6 digitos.
+    [ ] pendiente.
 
 ## Log
 
@@ -176,3 +203,43 @@ T9 [RENDIMIENTO] Conexión ADB guardada por TV (el dueño pidió "lo mejor") —
     incluye la ida y vuelta al modelo, que es la parte más grande, así que el
     ahorro del saludo ADB es menor que la diferencia completa. La prueba
     limpia del mecanismo es TestTVReusesConnection: 1 saludo en vez de 4.
+
+L7 2026-11-28: verificación tras el reinicio del Echo y barrido de red nuevo.
+    Echo: `service.puente=running`, `/data/libreecho/local/puente-tvs.json`
+    sigue con un solo TV (Sala, 192.168.1.247). E2E real: `POST
+    /assistant/respond {"text":"abre YouTube en el televisor de la sala"}` →
+    respuesta "Abriendo youtube en el TV de Sala." y en el TCL
+    `mCurrentFocus=com.google.android.youtube.tv/...MainActivity`. El control
+    de TV sobrevive al reinicio sin tocar nada.
+    Barrido completo de 192.168.1.1-254 (ping + puertos 5555/8008/8009):
+    12 hosts vivos. 5555 abierto en 247 (TCL), 208 (Samsung) y 154. El 154
+    resultó ser el Moto G (`moto g stylus 5G`, motorola/denver_global), no un
+    TV; con eso ya se pueden leer sus logs por ADB. Ninguna MAC de Amazon
+    apareció: el Fire TV sigue fuera de la red, T7 queda igual.
+    Chromecast 192.168.1.233: 8008 y 8009 abiertos, 5555 rehusado otra vez.
+    Confirma S7: sin habilitar "Depuración por ADB" en su pantalla no hay ADB.
+
+L8 2026-11-28: el Chromecast NO acepta ADB por red, confirmado, no es
+    configuración. El dueño activó "Opciones de programador" y confirmó en
+    pantalla "Depuración por ADB activada", y reinició el aparato (uptime bajó
+    a 179 s). Evidencia:
+      adb connect 192.168.1.233:5555 → Connection refused (antes y después)
+      adb mdns services → vacío (tampoco anuncia depuración inalámbrica)
+      barrido TCP 1-65535 en 233 → 6466 6467 8008 8009 8443 9000 9080 10001
+                                   36479 38449; ningún puerto de ADB
+      adb connect a 36479 y 38449 → falla, quedan `offline` (no son ADB)
+    Causa (reportes de la comunidad): la actualización a Android 14 del
+    Chromecast with Google TV bloquea el ADB por red. El único rodeo publicado
+    es emparejar por depuración inalámbrica y correr `adb tcpip 5555`, que no
+    sobrevive al reinicio: inútil para un puente que vive encendido.
+    Camino que SÍ está abierto, verificado en vivo: el protocolo Android TV
+    Remote v2, que no necesita opciones de programador ni ADB.
+    `openssl s_client` a 6466 y a 6467 completa TLS 1.3 y el aparato presenta
+    su certificado `dnQualifier = sabrina_prod_stable/sabrina/Chromecast,
+    CN = atvremote/DC:E5:5B:B2:FF:20`. 6467 empareja (código de 6 dígitos en
+    la pantalla), 6466 manda las teclas; el certificado de cliente queda
+    guardado tras emparejar. Da teclas (flechas, OK, atrás, inicio), volumen,
+    encendido y abrir apps por enlace, pero no tiene equivalente de
+    `pm list packages`, así que "listar apps" no existe por ahí.
+    S7 queda resuelto en su primera mitad: ADB imposible (hardware/firmware).
+    La fase 2 debería ser Remote v2, no Cast: Cast solo lanza apps.
