@@ -270,3 +270,38 @@ L8 2026-11-28: el Chromecast NO acepta ADB por red, confirmado, no es
     `pm list packages`, así que "listar apps" no existe por ahí.
     S7 queda resuelto en su primera mitad: ADB imposible (hardware/firmware).
     La fase 2 debería ser Remote v2, no Cast: Cast solo lanza apps.
+
+L9 2026-11-28: revision de riesgo de T10-T12 con Gentle Shell (deepseek-v4-flash,
+    112 s, lentes riesgo y confiabilidad, solo lectura), por la regla del dueno
+    de no usar subagentes de Claude como revisores. Seis hallazgos; cada uno
+    comprobado contra el codigo antes de aceptarlo. Arreglados en 49e9aca:
+    1. El de verdad: la sesion remota no podia notar un TV desaparecido.
+       `listen()` leia sin plazo, `atvConnect` limpiaba el de la conexion y
+       `send()` solo ponia plazo de escritura, asi que escribir en un socket
+       medio muerto devolvia nil: cada mando contestaba "Listo." sin que pasara
+       nada, horas, con una goroutine y un socket colgados por sesion muerta.
+       El camino ADB ya lo resolvia con tvIdle=90 s. Valor del arreglo sacado
+       del cliente de referencia: el aparato late cada 5 s y el cliente corta a
+       los 16 (tres latidos perdidos), que es cuando el aparato tambien corta.
+    2. `atvLoadCert` regeneraba el par de llaves si faltaba uno de los dos
+       archivos, y como se escribe con O_TRUNC borraba el que sobrevivia: se
+       perdia el emparejamiento que el TV recuerda, sin una linea de log.
+       Ahora se niega y dice que hay que borrar los dos y emparejar de nuevo.
+    3. `atvWaitForCode` tomaba el codigo que un intento anterior dejo en el
+       archivo y fallaba con un codigo que nadie escribio. Solo cuenta lo
+       escrito despues de empezar la espera.
+    4. El lazo de emparejamiento ignoraba el contexto: un aparato que repite un
+       paso dejaba `-tv-pair` corriendo para siempre.
+    5. El error del directorio de claves nombraba `-tv-dir`, que no existe.
+    Rechazado como cambio de codigo, documentado: un TV remoto cuyo host trae
+    `:5555` marca el puerto de ADB. El revisor dijo que nada senala el puerto,
+    pero `spokenRemote` registra el error de conexion, que trae la direccion
+    con su puerto. Se deja el comportamiento (un puerto explicito manda) y se
+    explica en el comentario de TV.
+    El revisor no reporto `InsecureSkipVerify`, con el razonamiento correcto:
+    el hash del emparejamiento ata el codigo de la pantalla a la llave publica
+    del aparato. Tambien aviso que no pudo confirmar los numeros de campo del
+    protobuf; esos salieron de polo.proto y remotemessage.proto oficiales.
+    Pendiente de hardware (T13): un servidor falso le da la razon a lo que el
+    cliente supone, asi que ninguna prueba contra el falso puede descubrir una
+    discrepancia con el protocolo real. Eso solo lo prueba el Chromecast.
