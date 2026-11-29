@@ -646,3 +646,45 @@ func TestWOLLiveOffersTheIncasArticle(t *testing.T) {
 		t.Errorf("offered %d (%q), want 101989085 Tras las huellas de los incas", near[0].Doc, near[0].Title)
 	}
 }
+
+// It read "ASMA, de Índice 1986-2026" out loud (device log, 2026-11-29). The
+// Índice is a catalogue of references to other publications: reading one of
+// its entries aloud is noise, never what the owner asked for. The article in
+// the next attempt, "Qué es el asma" from ¡Despertad! 1990, is the real
+// answer.
+func TestRankWOLHitsLeavesTheIndexOut(t *testing.T) {
+	hits := []wolHit{
+		{Doc: 1, Title: "ASMA", Ref: "dx86-26 - Índice 1986-2026"},
+		{Doc: 2, Title: "Qué es el asma", Ref: "g90 22/8 págs. 21-23 - ¡Despertad! 1990"},
+	}
+	got := rankWOLHits(hits, "asma", "", "")
+	if len(got) != 1 || got[0].Doc != 2 {
+		t.Fatalf("ranked %+v, want only the ¡Despertad! article", got)
+	}
+	if hit, ok := pickWOLHit(hits, "asma", "", ""); !ok || hit.Doc != 2 {
+		t.Fatalf("pickWOLHit chose %+v (ok=%v), want the article", hit, ok)
+	}
+}
+
+// The same exclusion applies to the loose search, which is where a short word
+// like "asma" brings the index up.
+func TestFindLooseLeavesTheIndexOut(t *testing.T) {
+	page := wolPage([]wolHit{
+		{Doc: 1, Title: "ASMA", Ref: "dx86-26 - Índice 1986-2026"},
+		{Doc: 2, Title: "El asma y cómo vivir con ella", Ref: "g90 22/8 págs. 21-23 - ¡Despertad! 1990"},
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(page))
+	}))
+	defer srv.Close()
+	j := &JW{HTTP: srv.Client(), WOLBase: srv.URL}
+	got, err := j.FindLoose(context.Background(), "asma cronica", "", "")
+	if err != nil {
+		t.Fatalf("FindLoose: %v", err)
+	}
+	for _, h := range got {
+		if h.Doc == 1 {
+			t.Fatalf("offered an index entry: %+v", got)
+		}
+	}
+}

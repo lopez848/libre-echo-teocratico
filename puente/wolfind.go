@@ -105,6 +105,15 @@ func wolTitleScore(title string, queryWords map[string]bool) (int, bool) {
 	return score, true
 }
 
+// wolUnreadable reports whether a result is not something anyone would want
+// read out loud. The Índice is a catalogue of references to other
+// publications, and the bridge read one of its entries aloud ("Voy a leer
+// ASMA, de Índice 1986-2026") before this check existed.
+func wolUnreadable(hit wolHit) bool {
+	src := fold(wolSource(hit.Ref))
+	return strings.HasPrefix(src, "indice") || strings.Contains(src, "indice de las publicaciones")
+}
+
 // wolDecisive scores only what can honestly decide which document to read
 // out loud: the publication and the year the owner named, and a title that is
 // exactly what he said. Title similarity is NOT decisive — "La violencia en
@@ -142,6 +151,9 @@ func rankWOLHits(hits []wolHit, query, publication, year string) []wolHit {
 	}
 	var out []ranked
 	for _, hit := range hits {
+		if wolUnreadable(hit) {
+			continue
+		}
 		if _, ok := wolTitleScore(hit.Title, queryWords); !ok {
 			continue
 		}
@@ -345,6 +357,9 @@ func (j *JW) FindLoose(ctx context.Context, query, publication, year string) ([]
 		// the publication and the year he named decide the order.
 		var plausible []wolHit
 		for _, hit := range hits {
+			if wolUnreadable(hit) {
+				continue
+			}
 			for _, tw := range wolTitleWords(hit.Title) {
 				if queryWords[tw] {
 					plausible = append(plausible, hit)

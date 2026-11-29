@@ -94,6 +94,13 @@ S9 Ofrecer lo que si existe cuando el nombre no calza (del log del aparato,
    - Eso NUNCA se lee solo: no es lo que pidio, asi que se ofrece como
      pregunta ("No encontré ese nombre exacto. ¿Quieres X, de Y?").
 
+S10 El Indice no se lee (del log del aparato, 2026-11-29). El puente leyo
+   "Voy a leer ASMA, de Índice 1986-2026": una entrada del Indice de las
+   publicaciones, que es un catalogo de referencias a otras publicaciones y
+   en voz alta no dice nada. En el intento siguiente leyo el articulo real,
+   "Qué es el asma", de ¡Despertad! 1990. El Indice queda fuera de los
+   candidatos, tanto en la busqueda normal como en la amplia.
+
 S4 Decir lo que encontro. Antes de leer, el parlante dice en una frase que
    publicacion abrio. Si no encuentra nada, lo dice y no inventa. Las
    publicaciones y los años salen de lo que devuelve wol, nunca de la
@@ -132,6 +139,10 @@ T4 [S1] desplegar y leer el articulo del pedido — ruta inline.
     "buses":{"announcement":true}}`, y en el log
     `follow-up: not armed, the bridge is reading or playing something`, que es
     el arreglo de S7 evitando el corte.
+T10 [S10] dejar el Indice fuera — ruta inline.
+    [x] hecho (2026-11-29). `wolUnreadable` en `wolfind.go`, aplicado en
+    `rankWOLHits` y en `FindLoose`. RED: las dos pruebas devolvian la entrada
+    del Indice entre los candidatos.
 T9 [S9] ofrecer el articulo que si existe — ruta inline.
     [x] hecho (2026-11-28). `FindLoose` en `wolfind.go` y su uso en
     `readFromJW`. RED: `j.FindLoose undefined`. GREEN: 2 pruebas con el caso
@@ -280,3 +291,11 @@ L9 2026-11-28. Quinto intento del dueno, con otro articulo, y el fallo ya no
    nadie cuando el aparato tiene el articulo a un paso. De ahi S9/T9.
    Dato de camino: el indice local del MCP no tiene ese articulo, asi que la
    fuente fue wol, no el corpus del dueno.
+
+L10 2026-11-29. Sexto intento del dueno, con otro tema. Dos lecturas salieron
+   bien y el log las muestra enteras; tambien se ve el mecanismo de "no
+   entendi" abriendo el microfono (`follow-up: armed again, the bridge did
+   not understand`). El defecto nuevo fue leer una entrada del Indice (S10,
+   T10). La funcion ya sirve para cualquier publicacion: en esta tanda leyo
+   de ¡Despertad! 1990 y antes de ¡Despertad! 1989 y del Ministerio del Reino
+   2011.
