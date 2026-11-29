@@ -407,6 +407,24 @@ func (j *JW) FindCandidates(ctx context.Context, query, publication, year string
 	if query == "" {
 		return nil, errors.New("wol: nothing to search for")
 	}
+	// jw.org's own search goes first when it is configured. It ranks by
+	// relevance and tolerates a wrong word, which is what this owner's
+	// recognizer produces; wol needs every word and matches whole words, so
+	// one misheard word empties it. Its results still go through the same
+	// gate, so a confident ranking can never make the bridge read a document
+	// that holds nothing of what he said.
+	if j.SearchAPI != "" {
+		hits, err := j.SearchJW(ctx, query)
+		if err != nil {
+			logf("jw search failed, falling back to wol: %v", err)
+		} else {
+			ranked := narrowWOLHits(hits, query, publication, year)
+			logf("jw search: %q, %d results, %d candidates", query, len(hits), len(ranked))
+			if len(ranked) > 0 {
+				return ranked, nil
+			}
+		}
+	}
 	// The recognizer glues the start of a phrase ("¿Qué tal" came through as
 	// "quetal"), and one word that exists nowhere makes wol return nothing at
 	// all. When that happens, drop the first word and ask again. Only an

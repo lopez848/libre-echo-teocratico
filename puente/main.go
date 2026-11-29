@@ -118,6 +118,10 @@ func main() {
 	wakeSock := flag.String("wake-sock", "/run/libreecho/wakeword.sock", "wake daemon socket, asked to listen again after the bridge asks a question; empty turns follow-up listening off")
 	wakeTest := flag.Bool("wake-test", false, "ask the wake daemon to listen once, report what it said, and exit")
 	followWindow := flag.Duration("follow-window", 30*time.Second, "how long an answer still belongs to the question the bridge asked")
+	// Empty turns jw.org's own search off and leaves only wol's, without a
+	// rebuild: the ladder behind it keeps working on its own.
+	jwAPI := flag.String("jw-api", jwSearchAPI, "jw.org search API base, empty to use only wol")
+	jwToken := flag.String("jw-token", jwTokenURL, "where the anonymous jw.org token comes from")
 	mixerStatus := flag.String("mixer-status", "/run/libreecho-audio/status.json", "audiod state file, read to know when the assistant has finished speaking")
 	mainTTS := flag.String("main-tts", "/run/libreecho/tts.sock", "main ttsd socket, used to speak the part of a long reply that agentd drops")
 	tz := flag.String("tz", "America/Chicago", "time zone for dates (daily text)")
@@ -196,7 +200,11 @@ func main() {
 	}
 	svc.JW = &JW{HTTP: &http.Client{Timeout: 10 * time.Second}, Location: svc.Location,
 		WOLBase: "https://wol.jw.org", Mediator: "https://b.jw-cdn.org/apis/mediator/v1",
-		PubMedia: "https://b.jw-cdn.org/apis/pub-media/GETPUBMEDIALINKS"}
+		PubMedia:  "https://b.jw-cdn.org/apis/pub-media/GETPUBMEDIALINKS",
+		SearchAPI: *jwAPI, TokenURL: *jwToken}
+	if *jwAPI == "" {
+		logf("jw.org search API off: only wol's own search")
+	}
 	svc.Taste = LoadTaste(*tasteFile)
 	svc.YT = &YouTube{HTTP: &http.Client{Timeout: 15 * time.Second},
 		Web: "https://www.youtube.com", Music: "https://music.youtube.com"}

@@ -189,6 +189,20 @@ S20 Nunca hablar una llamada que no se pudo leer (log del aparato, 2026-11-29;
    veces. Una respuesta con la forma de una llamada no es una respuesta: el
    puente pregunta en vez de leerla.
 
+S21 Usar la busqueda propia de jw.org antes que el HTML de wol ("implementemos
+   el arreglo con go bien hecho", 2026-11-29; autorizado por el dueño tras
+   medirla). wol exige TODAS las palabras y compara palabras enteras, asi que
+   una palabra mal oida vacia la busqueda. Medido el mismo dia:
+     wol  "maqueta el si sale a predicar los domingos" -> 0 resultados
+     API  la misma frase -> "¿Que tal si sale a predicar los domingos?" #1
+   El token es anonimo y publico (HTTP 200 sin credenciales, cache 1800 s) y
+   vive 7 dias exactos (exp - iat = 604800). Por eso NO se escribe en el
+   codigo: se pide en marcha, se guarda en memoria y se renueva ante un 401,
+   una sola vez. wol queda detras como respaldo, con su escalera y su
+   comodin. Los resultados de la API pasan por el MISMO filtro, para que una
+   buena relevancia no pueda hacer que lea un documento que no sostiene nada
+   de lo que dijo.
+
 S4 Decir lo que encontro. Antes de leer, el parlante dice en una frase que
    publicacion abrio. Si no encuentra nada, lo dice y no inventa. Las
    publicaciones y los años salen de lo que devuelve wol, nunca de la
@@ -354,6 +368,33 @@ T20 [S20] guardia que se niega a hablar una llamada no reconocida — ruta
     spoken`. GREEN: pasa, con cuatro frases normales que siguen hablandose
     (incluida una con "="). `go vet` limpio, `go test -race ./...` en verde
     (24.1 s), desplegado y `running=installed`.
+
+T21 [S21] busqueda de jw.org con token anonimo y respaldo en wol — ruta
+    inline.
+    [x] hecho (2026-11-29). `puente/jwsearch.go` nuevo: `jwAuth` (guarda el
+    token entre busquedas, lo olvida ante un 401), `jwTokenExpiry` (lee exp
+    sin verificar firma, porque el token es publico y no hay clave),
+    `SearchJW`, `getBearer`, `jwDocOf`; campos `SearchAPI`, `TokenURL` y
+    `auth` en `JW`; banderas `-jw-api` y `-jw-token` (vacia la primera y queda
+    solo wol, sin recompilar); `FindCandidates` la intenta primero.
+    RED: `jwsearch_test.go` no compilaba (SearchJW y los campos no existian).
+    GREEN: 9 pruebas nuevas, entre ellas que el token se pide UNA vez y se
+    guarda, que un 401 pide otro y reintenta una sola vez, que dos 401
+    rinden, que un token vencido se reemplaza antes de usarlo, que lo que no
+    tiene documento se descarta, que se respeta el orden de la API, que cae a
+    wol cuando la API no trae nada (con la API pedida exactamente 1 vez) y
+    que con `-jw-api=""` no se pide nada a jw.org.
+    La prueba EN VIVO encontro un desajuste que el fixture escrito a mano no
+    veia: en la respuesta real el `links` de un GRUPO es un arreglo vacio y el
+    de un item es un objeto, asi que decodificarlos en un mismo tipo fallaba.
+    Arreglado con `json.RawMessage` + `wolLink()`, y el fixture corregido para
+    reflejar la respuesta real.
+    GREEN en vivo (JW_API_LIVE=1): `jw search: "maqueta el si sale a predicar
+    los domingos", 12 results, 1 candidates` -> doc 202011166; y
+    `jw search: "misterio del reino", 18 results, 0 candidates`, es decir que
+    una palabra mal oida sigue sin producir una lectura equivocada. Las tres
+    pruebas en vivo de wol siguen en verde. `go vet` limpio,
+    `go test -race ./...` en verde (24.2 s), desplegado y `running=installed`.
 
 ## Log
 
