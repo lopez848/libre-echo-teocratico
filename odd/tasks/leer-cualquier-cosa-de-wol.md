@@ -42,6 +42,25 @@ S5 La publicacion y el año orientan, no bloquean (del log del aparato,
    hablada sigue diciendo la publicacion real que devolvio wol, asi que el
    dueno se entera de cual se abrio.
 
+S6 Lo que el reconocedor rompe (del log del aparato, 2026-11-28). Mando
+   "quetal si sale predicar los domingos": pego el arranque de la frase y
+   wol no devuelve NADA con una palabra que no existe. Medido en vivo el
+   mismo dia: esa frase da 0 resultados, "si sale predicar los domingos" da
+   3 y el articulo esta. Si la busqueda vuelve vacia se quita la primera
+   palabra y se pregunta otra vez, hasta dos veces y mientras queden mas de
+   tres palabras. Solo se reintenta una busqueda VACIA: si hay resultados y
+   ninguno encaja, el articulo no esta y reintentar seria arriesgarse a leer
+   otra cosa.
+
+S7 No abrir el microfono mientras el aparato lee (del log del aparato,
+   2026-11-28). El anuncio de lectura trae el titulo del articulo, y un
+   titulo puede ser una pregunta: "Voy a leer ¿Qué tal si sale a predicar
+   los domingos?, de Ministerio del Reino 2011". El seguimiento se armo, el
+   microfono se abrio, agentd empezo a escuchar y el puente corto su propia
+   lectura (`listening: stopped the bridge's speech`). Lo que decide no es
+   el texto sino el estado: si el puente ya esta leyendo o reproduciendo
+   algo suyo, no se abre el microfono.
+
 S4 Decir lo que encontro. Antes de leer, el parlante dice en una frase que
    publicacion abrio. Si no encuentra nada, lo dice y no inventa. Las
    publicaciones y los años salen de lo que devuelve wol, nunca de la
@@ -76,6 +95,14 @@ T3 [S2 S4] la herramienta de voz y su cableado — ruta inline.
 T4 [S1] desplegar y leer el articulo del pedido — ruta inline.
     [ ] desplegado dos veces; la primera prueba de voz del dueno fallo y
     descubrio S5. Falta repetirla.
+T6 [S7] no cortar la lectura con el microfono — ruta inline.
+    [x] hecho (2026-11-28). `shouldFollowUp(reply, busy)` y `busySpeaking()`
+    en `followup.go`, y el handler decide con ellas. RED:
+    `undefined: shouldFollowUp`, con el anuncio real del log como caso.
+T7 [S6] reintentar cuando el reconocedor pega palabras — ruta inline.
+    [x] hecho (2026-11-28). RED: `nothing found for "quetal si sale predicar
+    los domingos"`. GREEN: 2 pruebas, una de ellas prueba que una busqueda
+    con resultados que no encajan NO se reintenta.
 T5 [S5] un año o una publicacion mal oidos no pueden vaciar la busqueda —
     ruta inline.
     [x] hecho (2026-11-28). RED: `FindReading with a misheard year: wol:
@@ -151,3 +178,19 @@ L5 2026-11-28. El dueno probo por voz y el log dio las dos cosas de golpe.
    Sin resolver: la revision con DeepSeek no corrio (arranco y murio sin
    salida; habia otra sesion de gentle-shell ocupada con el proyecto
    fase1-drive). Nada de esta funcion esta revisado.
+
+L6 2026-11-28. Segunda prueba de voz del dueno. Encontro el articulo y
+   empezo a leerlo (`follow-up: armed, the bridge asked "Voy a leer ¿Qué tal
+   si sale a predicar los domingos?, de Min…"`), pero se corto solo dos
+   segundos despues. La causa fue mia y es de las que dan vergüenza: el
+   titulo del articulo lleva signos de interrogacion, asi que mi detector
+   creyo que el aparato preguntaba, abrio el microfono, agentd empezo a
+   escuchar y el puente corto su propia lectura. Eso explica tambien "la
+   mocha" que el dueno reporto antes de todo esto.
+   Arreglado en S7/T6: el estado manda sobre el texto.
+   El primer intento de esa misma noche fallo por otra cosa: el reconocedor
+   mando "quetal si sale predicar los domingos" y wol no devuelve nada con
+   una palabra inexistente (S6/T7).
+   Tercera y cuarta vez en la sesion que el sistema real descubre lo que las
+   pruebas no: aqui fueron los logs del aparato, no las pruebas, los que
+   dieron las dos causas.

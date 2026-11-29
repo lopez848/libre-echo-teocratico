@@ -666,3 +666,33 @@ func TestIsQuestionCatchesQuestionsWithoutMarks(t *testing.T) {
 		}
 	}
 }
+
+// The bridge announces a reading with the article's own title, and that title
+// can be a question: "Voy a leer ¿Qué tal si sale a predicar los domingos?,
+// de Ministerio del Reino 2011". Opening the microphone there made agentd
+// start listening, which cut the reading off two seconds after it began
+// (device log, 2026-11-28). What settles it is not the text but the state:
+// the bridge is already speaking something of its own.
+func TestShouldFollowUpNotWhileReading(t *testing.T) {
+	announce := "Voy a leer ¿Qué tal si sale a predicar los domingos?, de Ministerio del Reino 2011."
+	if shouldFollowUp(announce, true) {
+		t.Error("armed the microphone while a reading was starting: it would cut it off")
+	}
+	// The same text with nothing playing still counts as a question: the
+	// signal is the state, not the words.
+	if !shouldFollowUp(announce, false) {
+		t.Error("shouldFollowUp should fall back to the text when nothing is playing")
+	}
+	if shouldFollowUp("Listo.", false) {
+		t.Error("armed for an answer that asked nothing")
+	}
+	if !shouldFollowUp("¿En cuál TV? Tengo configurado Sala y niños.", false) {
+		t.Error("a real question must still arm")
+	}
+	if !shouldFollowUp("No te escuché bien.", false) {
+		t.Error("not understanding must still arm")
+	}
+	if shouldFollowUp("No te escuché bien.", true) {
+		t.Error("nothing arms while the bridge is speaking its own content")
+	}
+}

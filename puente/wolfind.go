@@ -225,17 +225,29 @@ func (j *JW) FindReading(ctx context.Context, query, publication, year string) (
 	if query == "" {
 		return Reading{}, wolHit{}, errors.New("wol: nothing to search for")
 	}
-	u := j.WOLBase + "/es/wol/s/r4/lp-s?q=" + url.QueryEscape(query)
-	page, err := j.get(ctx, u)
-	if err != nil {
-		return Reading{}, wolHit{}, fmt.Errorf("wol search: %w", err)
+	// The recognizer glues the start of a phrase ("¿Qué tal" came through as
+	// "quetal"), and one word that exists nowhere makes wol return nothing at
+	// all. When that happens, drop the first word and ask again. Only an
+	// empty answer is retried: results that merely do not match mean the
+	// article is not there, and retrying would risk reading something else.
+	var hits []wolHit
+	words := strings.Fields(query)
+	for attempt := 0; ; attempt++ {
+		page, err := j.get(ctx, j.WOLBase+"/es/wol/s/r4/lp-s?q="+url.QueryEscape(strings.Join(words, " ")))
+		if err != nil {
+			return Reading{}, wolHit{}, fmt.Errorf("wol search: %w", err)
+		}
+		hits = ParseWOLSearch(string(page))
+		if len(hits) > 0 || attempt >= 2 || len(words) <= 3 {
+			break
+		}
+		words = words[1:]
 	}
 	// The publication and the year narrow the choice, they do not gate it.
 	// The recognizer mishears years ("dos mil once" came through as 2020), and
 	// a wrong one must not turn a title that is there into "nothing found":
 	// the spoken answer names the publication wol reported, so the owner
 	// hears which one was opened.
-	hits := ParseWOLSearch(string(page))
 	hit, ok := pickWOLHit(hits, query, publication, year)
 	if !ok && year != "" {
 		hit, ok = pickWOLHit(hits, query, publication, "")

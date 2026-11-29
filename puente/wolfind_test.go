@@ -401,3 +401,69 @@ func TestPickWOLHitStillPrefersTheNamedPublication(t *testing.T) {
 		t.Fatalf("picked %+v, want the Ministerio del Reino one", got)
 	}
 }
+
+// The recognizer glues the start of a phrase: it sent "quetal si sale
+// predicar los domingos" and wol returned nothing at all for it (device log
+// and live site, 2026-11-28), while the same words without the first one
+// return the article. Only a search with ZERO results is retried that way:
+// results that simply do not match are a different problem, and retrying
+// there would risk reading something else.
+func TestFindReadingRetriesWhenTheFirstWordIsGlued(t *testing.T) {
+	article, err := os.ReadFile("testdata/wol-km-201105-article.html")
+	if err != nil {
+		t.Fatalf("fixture: %v", err)
+	}
+	search, err := os.ReadFile("testdata/wol-search-domingos.html")
+	if err != nil {
+		t.Fatalf("fixture: %v", err)
+	}
+	var queries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/wol/s/") {
+			q := r.URL.Query().Get("q")
+			queries = append(queries, q)
+			if strings.HasPrefix(q, "quetal") {
+				_, _ = w.Write([]byte("<html><body><p>Sin resultados</p></body></html>"))
+				return
+			}
+			_, _ = w.Write(search)
+			return
+		}
+		_, _ = w.Write(article)
+	}))
+	defer srv.Close()
+
+	j := &JW{HTTP: srv.Client(), WOLBase: srv.URL}
+	r, hit, err := j.FindReading(context.Background(), "quetal si sale predicar los domingos", "Ministerio del Reino", "2011")
+	if err != nil {
+		t.Fatalf("FindReading: %v", err)
+	}
+	if hit.Doc != 202011166 || !strings.Contains(r.Title, "predicar los domingos") {
+		t.Fatalf("picked %d (%q)", hit.Doc, hit.Title)
+	}
+	if len(queries) < 2 {
+		t.Fatalf("asked wol %d times (%q): it should have retried without the glued word", len(queries), queries)
+	}
+	if strings.HasPrefix(queries[1], "quetal") {
+		t.Errorf("the retry kept the glued word: %q", queries[1])
+	}
+}
+
+// A search that answers with results that do not match is not retried: the
+// article is simply not there.
+func TestFindReadingDoesNotRetryWhenResultsSimplyDoNotMatch(t *testing.T) {
+	var queries []string
+	search, _ := os.ReadFile("testdata/wol-search-domingos.html")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.Query().Get("q"))
+		_, _ = w.Write(search)
+	}))
+	defer srv.Close()
+	j := &JW{HTTP: srv.Client(), WOLBase: srv.URL}
+	if _, _, err := j.FindReading(context.Background(), "cómo criar gallinas ponedoras felices", "", ""); err == nil {
+		t.Fatal("found something for a title that is not there")
+	}
+	if len(queries) != 1 {
+		t.Fatalf("asked wol %d times (%q), want 1", len(queries), queries)
+	}
+}

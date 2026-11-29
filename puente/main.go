@@ -377,7 +377,17 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 	// The bridge just asked something out loud: listen for the answer, once
 	// the speaker has finished saying it.
 	if s.pending != nil && s.follow != nil {
+		busy := busySpeaking()
 		switch {
+		case !shouldFollowUp(reply, busy):
+			if busy {
+				logf("follow-up: not armed, the bridge is reading or playing something")
+				break
+			}
+			s.pending.heard()
+			// Every turn says which way it went: a question that silently
+			// fails to open the microphone is invisible otherwise.
+			logf("follow-up: not armed, the reply asked nothing: %q", shorten(reply, 60))
 		case asksToRepeat(reply):
 			// The turn was not understood, so the question it was answering
 			// must survive it: the owner repeats the answer, not the whole
@@ -391,16 +401,11 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 			}
 			s.startFollow()
 			logf("follow-up: armed again, the bridge did not understand")
-		case isQuestion(reply):
+		default:
 			s.pending.heard()
 			s.pending.remember(stripWake(strings.TrimSpace(lastUser(in.Messages))), reply)
 			s.startFollow()
 			logf("follow-up: armed, the bridge asked %q", shorten(reply, 60))
-		default:
-			s.pending.heard()
-			// Every turn says which way it went: a question that silently
-			// fails to open the microphone is invisible otherwise.
-			logf("follow-up: not armed, the reply asked nothing: %q", shorten(reply, 60))
 		}
 	}
 	// After a quick question or a false wake word, go back to the reading,

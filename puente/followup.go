@@ -180,6 +180,29 @@ func asksToRepeat(reply string) bool {
 	return strings.HasPrefix(q, "no te escuche") || strings.HasPrefix(q, "no entendi")
 }
 
+// shouldFollowUp decides whether to open the microphone after a turn.
+//
+// busy is the one thing the text cannot say: the bridge announces a reading
+// with the article's own title, and a title can be a question ("Voy a leer
+// ¿Qué tal si sale a predicar los domingos?"). Listening there makes agentd
+// start recording, and the bridge cuts its own speech the moment that
+// happens, so the reading dies two seconds in.
+func shouldFollowUp(reply string, busy bool) bool {
+	if busy {
+		return false
+	}
+	return isQuestion(reply) || asksToRepeat(reply)
+}
+
+// busySpeaking reports whether the bridge is already saying something of its
+// own: a reading or a recording it started.
+func busySpeaking() bool {
+	if svc.Reader != nil && svc.Reader.Active() {
+		return true
+	}
+	return svc.Player != nil && svc.Player.Active()
+}
+
 // pendingQuestion remembers the turn that ended in a question.
 //
 // agentd sends one turn with no history, and the bridge builds the
