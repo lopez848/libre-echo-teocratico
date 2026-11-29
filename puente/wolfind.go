@@ -239,6 +239,12 @@ func (j *JW) FindReading(ctx context.Context, query, publication, year string) (
 		}
 		hits = ParseWOLSearch(string(page))
 		if len(hits) > 0 || attempt >= 2 || len(words) <= 3 {
+			if attempt > 0 {
+				// Say what was actually searched for: the log otherwise shows
+				// only what the owner said, and the retries are invisible.
+				logf("wol search: %q after dropping %d word(s), %d results",
+					strings.Join(words, " "), attempt, len(hits))
+			}
 			break
 		}
 		words = words[1:]

@@ -93,8 +93,12 @@ T3 [S2 S4] la herramienta de voz y su cableado — ruta inline.
     nuevas, entre ellas que la respuesta hablada nombra la publicacion que
     devolvio wol y que si no encuentra nada no lee otra cosa.
 T4 [S1] desplegar y leer el articulo del pedido — ruta inline.
-    [ ] desplegado dos veces; la primera prueba de voz del dueno fallo y
-    descubrio S5. Falta repetirla.
+    [x] hecho (2026-11-28). Al tercer intento el aparato leyo el articulo del
+    dueno. Prueba objetiva, no su palabra ni la mia: el mezclador del aparato
+    en ese momento, `{"state":"announcing","active":"announcement",
+    "buses":{"announcement":true}}`, y en el log
+    `follow-up: not armed, the bridge is reading or playing something`, que es
+    el arreglo de S7 evitando el corte.
 T6 [S7] no cortar la lectura con el microfono — ruta inline.
     [x] hecho (2026-11-28). `shouldFollowUp(reply, busy)` y `busySpeaking()`
     en `followup.go`, y el handler decide con ellas. RED:
@@ -194,3 +198,14 @@ L6 2026-11-28. Segunda prueba de voz del dueno. Encontro el articulo y
    Tercera y cuarta vez en la sesion que el sistema real descubre lo que las
    pruebas no: aqui fueron los logs del aparato, no las pruebas, los que
    dieron las dos causas.
+
+L7 2026-11-28. Tercer intento: el aparato leyo el articulo. El log y el
+   mezclador lo prueban (ver T4). El arreglo de S7 hizo su trabajo: el
+   microfono no se abrio y la lectura no se corto.
+   En el intento previo de esa misma tanda el reconocedor mando "qué tal se
+   sale predicar los domingo" ("se" por "si", "domingo" en singular) y no se
+   encontro nada; tampoco llegaron publicacion ni año. No se puede saber
+   cuantos reintentos hubo porque el error muestra la consulta original: se
+   agrego un log con la consulta que de verdad se busco y cuantas palabras se
+   quitaron. Sin desplegar todavia: el dueno estaba escuchando el articulo y
+   reiniciar el puente le habria cortado la lectura.

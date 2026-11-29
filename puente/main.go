@@ -381,7 +381,7 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case !shouldFollowUp(reply, busy):
 			if busy {
-				logf("follow-up: not armed, the bridge is reading or playing something")
+				logf("follow-up: not armed, the bridge is reading or playing: %q", shorten(reply, 60))
 				break
 			}
 			s.pending.heard()
