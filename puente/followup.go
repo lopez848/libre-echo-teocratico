@@ -53,10 +53,20 @@ type followUpListener struct {
 	Poll      time.Duration
 	StartWait time.Duration // how long to wait for the speech to begin
 	Idle      time.Duration // silence long enough to mean the reply ended
+	// Limit caps the whole wait. The reading resumes right after a question
+	// and speaks for minutes with pauses too short to count as the end, so
+	// without a cap the listener would open the microphone at an arbitrary
+	// moment long after anyone was answering.
+	Limit time.Duration
 }
 
 // run blocks until the speaker is quiet and then asks for the microphone.
 func (f *followUpListener) run(ctx context.Context) error {
+	if f.Limit > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, f.Limit)
+		defer cancel()
+	}
 	if err := f.waitQuiet(ctx); err != nil {
 		return err
 	}
@@ -64,9 +74,11 @@ func (f *followUpListener) run(ctx context.Context) error {
 }
 
 func (f *followUpListener) waitQuiet(ctx context.Context) error {
-	// Wait for the speech to begin. A short question can be spoken and
-	// finished before the first look, so never hearing it is not a reason to
-	// swallow the follow-up: the question was already asked.
+	// Wait for the speech to begin. Hearing it is the only proof the question
+	// was asked at all, and the microphone must never open before that: the
+	// device would record its own question as the answer. The rest of the
+	// bridge allows 15 s for agentd's first audio, so a silence that long
+	// means something failed, and a failed question gets no microphone.
 	began := false
 	deadline := time.Now().Add(f.StartWait)
 	for time.Now().Before(deadline) {
@@ -79,7 +91,7 @@ func (f *followUpListener) waitQuiet(ctx context.Context) error {
 		}
 	}
 	if !began {
-		return nil
+		return errors.New("follow-up: the question was never spoken")
 	}
 	// Then wait for a silence long enough to be the end. agentd leaves about
 	// a second between sentences, so a single quiet look proves nothing.
@@ -88,7 +100,14 @@ func (f *followUpListener) waitQuiet(ctx context.Context) error {
 		if err := f.sleep(ctx); err != nil {
 			return err
 		}
-		if on, err := f.Speaking(); err == nil && on {
+		on, err := f.Speaking()
+		if err != nil {
+			// A status nobody can read is not proof of silence. waitSilence
+			// has always aborted here, and for the microphone the stakes are
+			// higher: it would open while the question is still playing.
+			return fmt.Errorf("follow-up: voice status: %w", err)
+		}
+		if on {
 			quiet = 0
 			continue
 		}
@@ -161,8 +180,13 @@ func (p *pendingQuestion) take() (string, string, bool) {
 	return asked, reply, true
 }
 
-func (p *pendingQuestion) clear() {
+// arm restarts the window at the moment the microphone opens. A long reply
+// can take longer to speak than the whole window, and the owner only starts
+// answering once it has been spoken, so that is when the clock belongs.
+func (p *pendingQuestion) arm() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.asked, p.reply = "", ""
+	if p.reply != "" {
+		p.at = p.now()
+	}
 }

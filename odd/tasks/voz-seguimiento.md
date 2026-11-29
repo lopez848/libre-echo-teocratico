@@ -102,3 +102,46 @@ L3 2026-11-28. Dos detalles que cambiaron el diseno al implementarlo.
    porque el resto de una respuesta larga se habla despues del SSE y el
    silencio de 2,5 s que el tail usa para arrancar seria tomado por el fin.
    Flags nuevos: `-wake-sock` (vacio apaga la funcion) y `-follow-window`.
+
+L4 2026-11-28. Revision de riesgo con Gentle Shell (`nan/deepseek-v4-flash`,
+   exit=0) sobre el commit 7598483, lentes riesgo y confiabilidad. Cinco
+   hallazgos, los cinco comprobados contra el codigo y aceptados. Ninguno era
+   una carrera de datos: `pending` y `follow` se escriben antes de
+   `ListenAndServe` y `pendingQuestion` serializa su acceso. Eran de tiempo y
+   de ciclo de vida, que es peor, porque abren el microfono cuando nadie lo
+   pidio.
+   1. La gorutina no se cancelaba nunca y no llevaba generacion, mientras su
+      hermana `tailSpeaker` muere en cada turno nuevo. Si el dueno decia
+      "para" despues de una pregunta, el turno nuevo no creaba otra escucha,
+      pero la vieja seguia viva, tomaba el "Listo, la detuve" por el habla de
+      su propia pregunta y abria el microfono segundos despues de que le
+      pidieran callarse. Ahora el servidor guarda el cancel del que espera y
+      `stopFollow` lo mata junto a `s.tail.Cancel()`.
+   2. Un error al leer el mezclador contaba como silencio (`err == nil && on`
+      y despues `quiet += Poll`). El `waitSilence` que ya existia aborta en
+      ese error desde siempre (`longreply.go`): un estado que no se puede
+      leer no prueba que el aparato este callado. Si audiod se reinicia
+      durante una pregunta larga, el microfono se abria mientras la pregunta
+      sonaba y grababa la pregunta misma. Ahora aborta.
+   3. La espera no tenia tope. La lectura se reanuda justo despues de la
+      pregunta (`svc.Reader.ResumeIfUntouched`) y habla minutos con pausas de
+      700 ms, que nunca llegan a los 3 s de silencio: la escucha quedaba
+      colgada toda la lectura y abria el microfono en un momento cualquiera,
+      con la pregunta ya vencida. Campo `Limit`, 90 s.
+   4. La ventana de 30 s se medi­a desde que se escribia la respuesta, no
+      desde que se acababa de hablar, asi que una pregunta larga vencia antes
+      de que el microfono se abriera: justo el fallo que esta funcion existe
+      para arreglar. `arm()` reinicia el reloj cuando waked acepta.
+   5. `StartWait` de 4 s era menor que los 15 s que el resto del puente da al
+      mismo primer audio (el sintetizador de la nube solo ya tiene 6 s). Un
+      primer audio tardio abria el microfono antes de que la pregunta
+      sonara, y el aparato se grababa a si mismo. Ahora son 15 s, y cambio
+      tambien el criterio: si nunca se oyo la pregunta, el microfono NO se
+      abre. Oirla es la unica prueba de que se hizo. Eso contradice la
+      decision de L3, que se tomo sin saber el presupuesto del resto del
+      puente; la prueba `TestFollowUpAsksWhenNoSpeechWasSeen` se volvio
+      `TestFollowUpNeverOpensWhatItNeverHeard`.
+   Se quito `clear()`, que quedo sin llamadores. Dos cosas que el revisor no
+   pudo confirmar y por eso no reporto: que hace waked con un segundo
+   `listen` mientras ya escucha, y si audiod escribe su status de forma
+   atomica; su codigo no esta en este repositorio.

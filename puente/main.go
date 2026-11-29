@@ -18,6 +18,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -66,6 +67,37 @@ type server struct {
 	// follow reopens the microphone once the reply has been spoken. nil
 	// leaves the microphone alone.
 	follow *followUpListener
+	// followMu guards followStop, the cancel of the listener that is waiting
+	// right now. Only one question can be open at a time: a new turn settles
+	// the last one, so its listener must die with it.
+	followMu   sync.Mutex
+	followStop context.CancelFunc
+}
+
+// stopFollow ends the listener left over from the previous turn, if any.
+func (s *server) stopFollow() {
+	s.followMu.Lock()
+	stop := s.followStop
+	s.followStop = nil
+	s.followMu.Unlock()
+	if stop != nil {
+		stop()
+	}
+}
+
+// startFollow waits for this reply to be spoken and then opens the
+// microphone for the answer.
+func (s *server) startFollow() {
+	ctx, cancel := context.WithCancel(context.Background())
+	s.followMu.Lock()
+	s.followStop = cancel
+	s.followMu.Unlock()
+	go func() {
+		defer cancel()
+		if err := s.follow.run(ctx); err != nil {
+			logf("follow-up: %v", err)
+		}
+	}()
 }
 
 func main() {
@@ -197,12 +229,24 @@ func main() {
 				}
 				return on || s.tail.Speaking(), nil
 			},
-			Ask:       func() error { return askToListen(*wakeSock) },
-			Poll:      200 * time.Millisecond,
-			StartWait: 4 * time.Second,
+			Ask: func() error {
+				if err := askToListen(*wakeSock); err != nil {
+					return err
+				}
+				// The owner answers now, so the window starts now.
+				s.pending.arm()
+				return nil
+			},
+			Poll: 200 * time.Millisecond,
+			// As long as the tail gets for the same first audio: the cloud
+			// synth alone is allowed 6 s.
+			StartWait: 15 * time.Second,
 			// Longer than the tail's own idle (2.5 s) so the gap before it
 			// speaks the rest of a long reply is never taken for the end.
 			Idle: 3 * time.Second,
+			// A resumed reading speaks for minutes: give up instead of
+			// opening the microphone when it finally stops.
+			Limit: 90 * time.Second,
 		}
 	}
 	// Watch agentd's voice turns: hold the bridge's playback while it
@@ -290,6 +334,7 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.tail.Cancel()                          // a new turn interrupts the rest of a long reply
+	s.stopFollow()                           // and the microphone the last question was waiting for
 	token, reading := svc.Reader.Interrupt() // and a reading in progress
 	turnReading = reading
 	defer func() { turnReading = false }()
@@ -317,11 +362,7 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 	// the speaker has finished saying it.
 	if s.pending != nil && s.follow != nil && isQuestion(reply) {
 		s.pending.remember(stripWake(strings.TrimSpace(lastUser(in.Messages))), reply)
-		go func() {
-			if err := s.follow.run(context.Background()); err != nil {
-				logf("follow-up: %v", err)
-			}
-		}()
+		s.startFollow()
 	}
 	// After a quick question or a false wake word, go back to the reading,
 	// as speakers do with music. Not after a stop word, or when the turn

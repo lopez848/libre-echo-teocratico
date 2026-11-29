@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -129,9 +130,11 @@ func TestFollowUpWaitsForTheSpeechToEnd(t *testing.T) {
 	}
 }
 
-// A short question ("¿En qué TV?") can be spoken and finished before the
-// first look, so never hearing speech must not swallow the follow-up.
-func TestFollowUpAsksWhenNoSpeechWasSeen(t *testing.T) {
+// Opening the microphone for a question that was never spoken is the worst
+// case: the device records its own question as the answer. The rest of the
+// bridge allows 15 s for agentd's first audio, so silence this long means
+// something failed, and then the microphone stays shut.
+func TestFollowUpNeverOpensWhatItNeverHeard(t *testing.T) {
 	var asked atomic.Int32
 	f := &followUpListener{
 		Speaking:  func() (bool, error) { return false, nil },
@@ -140,11 +143,62 @@ func TestFollowUpAsksWhenNoSpeechWasSeen(t *testing.T) {
 		StartWait: 40 * time.Millisecond,
 		Idle:      30 * time.Millisecond,
 	}
-	if err := f.run(context.Background()); err != nil {
-		t.Fatalf("run: %v", err)
+	if err := f.run(context.Background()); err == nil {
+		t.Fatal("run reported success for a question that was never spoken")
 	}
-	if got := asked.Load(); got != 1 {
-		t.Fatalf("asked %d times, want 1", got)
+	if got := asked.Load(); got != 0 {
+		t.Fatalf("opened the microphone %d times without hearing the question", got)
+	}
+}
+
+// A status file that cannot be read is not proof of silence: waitSilence in
+// longreply.go has always aborted on that error, and opening the microphone
+// while the question still plays is exactly what it protects against.
+func TestFollowUpDoesNotTakeAReadErrorForSilence(t *testing.T) {
+	var asked atomic.Int32
+	var looks atomic.Int32
+	f := &followUpListener{
+		Speaking: func() (bool, error) {
+			if looks.Add(1) <= 2 {
+				return true, nil // the question is playing
+			}
+			return false, errors.New("status.json: no such file")
+		},
+		Ask:       func() error { asked.Add(1); return nil },
+		Poll:      5 * time.Millisecond,
+		StartWait: 200 * time.Millisecond,
+		Idle:      20 * time.Millisecond,
+	}
+	if err := f.run(context.Background()); err == nil {
+		t.Fatal("a mixer that could not be read was reported as silence")
+	}
+	if got := asked.Load(); got != 0 {
+		t.Fatalf("opened the microphone %d times without knowing if the speaker was quiet", got)
+	}
+}
+
+// Speech that never ends must not keep a listener alive: the reading resumes
+// right after a question and speaks for minutes, with 700 ms pauses that
+// never reach the idle threshold.
+func TestFollowUpGivesUpOnSpeechThatNeverEnds(t *testing.T) {
+	var asked atomic.Int32
+	f := &followUpListener{
+		Speaking:  func() (bool, error) { return true, nil },
+		Ask:       func() error { asked.Add(1); return nil },
+		Poll:      2 * time.Millisecond,
+		StartWait: 50 * time.Millisecond,
+		Idle:      20 * time.Millisecond,
+		Limit:     80 * time.Millisecond,
+	}
+	start := time.Now()
+	if err := f.run(context.Background()); err == nil {
+		t.Fatal("waited forever on a speaker that never stops and called it success")
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("gave up after %v, want about its limit", took)
+	}
+	if got := asked.Load(); got != 0 {
+		t.Fatalf("opened the microphone %d times after giving up", got)
 	}
 }
 
@@ -260,12 +314,30 @@ func TestPendingQuestionStartsEmpty(t *testing.T) {
 	}
 }
 
-func TestPendingQuestionForgetsOnDemand(t *testing.T) {
-	p := &pendingQuestion{Window: time.Minute}
+// A long question can take longer to speak than the whole window: the owner
+// is answering the moment the microphone opens, so that is when the clock
+// starts, not when the reply was written.
+func TestPendingWindowStartsWhenTheMicrophoneOpens(t *testing.T) {
+	now := time.Now()
+	p := &pendingQuestion{Window: 30 * time.Second, Now: func() time.Time { return now }}
+	p.remember("pon youtube", "¿En cuál TV? Tengo configurado la sala y niños.")
+	now = now.Add(40 * time.Second) // a long reply, spoken past the window
+	p.arm()
+	now = now.Add(5 * time.Second) // the owner answers
+	if _, _, ok := p.take(); !ok {
+		t.Fatal("the answer was refused: the window expired while the question was still being spoken")
+	}
+}
+
+// Armed or not, a question that nobody answered in time is gone.
+func TestPendingQuestionExpiresAfterTheMicrophoneOpened(t *testing.T) {
+	now := time.Now()
+	p := &pendingQuestion{Window: 30 * time.Second, Now: func() time.Time { return now }}
 	p.remember("pon youtube", "¿En cuál TV?")
-	p.clear()
+	p.arm()
+	now = now.Add(31 * time.Second)
 	if _, _, ok := p.take(); ok {
-		t.Fatal("clear() left the question behind")
+		t.Fatal("answered a question 31 seconds after the microphone opened")
 	}
 }
 
@@ -323,14 +395,18 @@ func followServer(t *testing.T, up *capturingUpstream) (*server, *atomic.Int32) 
 	t.Helper()
 	srv := up.serve(t)
 	var asked atomic.Int32
+	var looks atomic.Int32
 	s := &server{upstream: srv.URL, api: &fakeAPI{}, client: srv.Client(),
 		pending: &pendingQuestion{Window: time.Minute}}
 	s.follow = &followUpListener{
-		Speaking:  func() (bool, error) { return false, nil },
+		// The question plays for a couple of looks and then the room is
+		// quiet, which is what a real short reply does.
+		Speaking:  func() (bool, error) { return looks.Add(1) <= 2, nil },
 		Ask:       func() error { asked.Add(1); return nil },
 		Poll:      time.Millisecond,
-		StartWait: 3 * time.Millisecond,
-		Idle:      2 * time.Millisecond,
+		StartWait: 200 * time.Millisecond,
+		Idle:      3 * time.Millisecond,
+		Limit:     5 * time.Second,
 	}
 	return s, &asked
 }
@@ -347,6 +423,32 @@ func TestChatOpensTheMicrophoneAfterAQuestion(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("the bridge asked a question and left the microphone shut")
+}
+
+// The owner says "para" right after a question. That turn ends the
+// conversation, so the microphone must not open seconds later.
+func TestChatStopsTheListenerOfThePreviousTurn(t *testing.T) {
+	up := &capturingUpstream{replies: []string{"¿En cuál TV? Tengo configurado la sala y niños.", "Listo."}}
+	srv := up.serve(t)
+	var asked atomic.Int32
+	s := &server{upstream: srv.URL, api: &fakeAPI{}, client: srv.Client(),
+		pending: &pendingQuestion{Window: time.Minute}}
+	s.follow = &followUpListener{
+		// Still talking: the listener stays in its quiet loop until something
+		// cancels it.
+		Speaking:  func() (bool, error) { return true, nil },
+		Ask:       func() error { asked.Add(1); return nil },
+		Poll:      time.Millisecond,
+		StartWait: 50 * time.Millisecond,
+		Idle:      5 * time.Millisecond,
+		Limit:     10 * time.Second,
+	}
+	voiceTurn(t, s, "pon youtube")
+	voiceTurn(t, s, "para")
+	time.Sleep(80 * time.Millisecond)
+	if got := asked.Load(); got != 0 {
+		t.Fatalf("opened the microphone %d times after the owner moved on", got)
+	}
 }
 
 func TestChatLeavesTheMicrophoneAloneForAPlainAnswer(t *testing.T) {
