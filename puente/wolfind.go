@@ -230,7 +230,19 @@ func (j *JW) FindReading(ctx context.Context, query, publication, year string) (
 	if err != nil {
 		return Reading{}, wolHit{}, fmt.Errorf("wol search: %w", err)
 	}
-	hit, ok := pickWOLHit(ParseWOLSearch(string(page)), query, publication, year)
+	// The publication and the year narrow the choice, they do not gate it.
+	// The recognizer mishears years ("dos mil once" came through as 2020), and
+	// a wrong one must not turn a title that is there into "nothing found":
+	// the spoken answer names the publication wol reported, so the owner
+	// hears which one was opened.
+	hits := ParseWOLSearch(string(page))
+	hit, ok := pickWOLHit(hits, query, publication, year)
+	if !ok && year != "" {
+		hit, ok = pickWOLHit(hits, query, publication, "")
+	}
+	if !ok && publication != "" {
+		hit, ok = pickWOLHit(hits, query, "", "")
+	}
 	if !ok {
 		return Reading{}, wolHit{}, fmt.Errorf("wol: nothing found for %q", query)
 	}

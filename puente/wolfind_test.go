@@ -315,6 +315,14 @@ func TestWOLLiveFindsTheOwnersArticle(t *testing.T) {
 	if len(r.Pieces) == 0 || !strings.Contains(r.Pieces[0].Text, "Era un sábado") {
 		t.Errorf("first piece is not the article's first paragraph: %+v", r.Pieces)
 	}
+	// The same ask with the year the recognizer actually produced that night.
+	_, hit2, err := j.FindReading(ctx, "que tal si sale a predicar los domingos", "Ministerio del Reino", "2020")
+	if err != nil {
+		t.Fatalf("live search with the misheard year 2020: %v", err)
+	}
+	if hit2.Doc != 202011166 {
+		t.Errorf("with year 2020 the live search picked %d (%q)", hit2.Doc, hit2.Title)
+	}
 }
 
 // wol finds nothing when the query carries the Spanish question marks:
@@ -346,5 +354,50 @@ func TestFindReadingAsksWithoutTheMarks(t *testing.T) {
 	}
 	if strings.ContainsAny(asked, "?¿!¡") {
 		t.Fatalf("wol was asked %q: those marks return no results at all", asked)
+	}
+}
+
+// The recognizer heard "dos milonce" and the model turned it into 2020, so a
+// search for the right title was thrown away by the year filter and the owner
+// got "no encontré nada" for an article that is there (device log,
+// 2026-11-28). A year or a publication that does not match must not destroy
+// the search: it only decides between results.
+func TestFindReadingSurvivesAWrongYear(t *testing.T) {
+	j := fakeWOLSite(t, nil)
+	r, hit, err := j.FindReading(context.Background(),
+		"que tal si sale a predicar los domingos", "Ministerio del Reino", "2020")
+	if err != nil {
+		t.Fatalf("FindReading with a misheard year: %v", err)
+	}
+	if hit.Doc != 202011166 {
+		t.Fatalf("picked %d (%q), want the article 202011166", hit.Doc, hit.Title)
+	}
+	if !strings.Contains(r.Title, "predicar los domingos") {
+		t.Errorf("reading %q", r.Title)
+	}
+	// And the spoken answer still names the real year, so the owner hears
+	// which one was opened.
+	if src := wolSource(hit.Ref); !strings.Contains(src, "2011") {
+		t.Errorf("wolSource(%q) = %q: it must say the year wol reported", hit.Ref, src)
+	}
+}
+
+// A wrong publication must not kill it either.
+func TestFindReadingSurvivesAWrongPublication(t *testing.T) {
+	j := fakeWOLSite(t, nil)
+	if _, hit, err := j.FindReading(context.Background(),
+		"que tal si sale a predicar los domingos", "La Atalaya", ""); err != nil || hit.Doc != 202011166 {
+		t.Fatalf("picked %+v, err %v: want the article anyway", hit, err)
+	}
+}
+
+// But when the title alone is ambiguous, the publication still decides.
+func TestPickWOLHitStillPrefersTheNamedPublication(t *testing.T) {
+	hits := []wolHit{
+		{Doc: 1, Title: "Sé feliz", Ref: "w 3/15 pág. 4 - La Atalaya 2015"},
+		{Doc: 2, Title: "Sé feliz", Ref: "km 5/11 pág. 2 - Ministerio del Reino 2011"},
+	}
+	if got, ok := pickWOLHit(hits, "Sé feliz", "Ministerio del Reino", "2011"); !ok || got.Doc != 2 {
+		t.Fatalf("picked %+v, want the Ministerio del Reino one", got)
 	}
 }

@@ -33,6 +33,15 @@ S3 Leer. Un documento cualquiera de wol se lee por sus parrafos en orden,
    Filipos?"). Se reusa el `Reader` que ya existe, con lo que siguen
    funcionando "sigue leyendo", "lee el párrafo N" y el corte por voz.
 
+S5 La publicacion y el año orientan, no bloquean (del log del aparato,
+   2026-11-28). El dueno dijo "dos mil once", el reconocedor escribio "dos
+   milonce" y el modelo mando `year=2020`. Como el año era un filtro duro,
+   el titulo correcto se descartaba y el dueno oia "No encontré nada" de un
+   articulo que si esta. Ahora se busca con los dos datos, y si eso no da
+   nada se reintenta sin el año y luego sin la publicacion. La respuesta
+   hablada sigue diciendo la publicacion real que devolvio wol, asi que el
+   dueno se entera de cual se abrio.
+
 S4 Decir lo que encontro. Antes de leer, el parlante dice en una frase que
    publicacion abrio. Si no encuentra nada, lo dice y no inventa. Las
    publicaciones y los años salen de lo que devuelve wol, nunca de la
@@ -65,8 +74,13 @@ T3 [S2 S4] la herramienta de voz y su cableado — ruta inline.
     nuevas, entre ellas que la respuesta hablada nombra la publicacion que
     devolvio wol y que si no encuentra nada no lee otra cosa.
 T4 [S1] desplegar y leer el articulo del pedido — ruta inline.
-    [ ] desplegado (`service.puente=running`); falta que el dueno lo pida por
-    voz.
+    [ ] desplegado dos veces; la primera prueba de voz del dueno fallo y
+    descubrio S5. Falta repetirla.
+T5 [S5] un año o una publicacion mal oidos no pueden vaciar la busqueda —
+    ruta inline.
+    [x] hecho (2026-11-28). RED: `FindReading with a misheard year: wol:
+    nothing found`. GREEN: 3 pruebas nuevas mas la prueba en vivo, que ahora
+    busca tambien con el año 2020 que produjo el reconocedor esa noche.
 
 ## Log
 
@@ -121,3 +135,19 @@ L4 2026-11-28. Lo que la prueba contra el sitio real descubrio y ninguna
    Segunda vez en la misma sesion que un falso le da la razon al cliente y
    solo el sistema real descubre el error: la primera fue `askToListen` sin
    `args`.
+
+L5 2026-11-28. El dueno probo por voz y el log dio las dos cosas de golpe.
+   Lo que funciona: el seguimiento de conversacion, dos veces seguidas
+   (`follow-up: armed` -> `listening for the answer` -> llego su respuesta
+   sin palabra de activacion).
+   Lo que fallo: `wol find "que tal si sale a predicar los domingos"
+   (Ministerio del Reino 2020): wol: nothing found`. El titulo llego perfecto
+   y el año llego 2020. El filtro de año era mio y era duro, asi que tire el
+   resultado correcto. Arreglado en S5/T5.
+   Tambien quedo visible que en el primer intento el modelo pregunto el
+   titulo exacto en vez de llamar a la herramienta, y despues mando
+   `query="del dos milonce"`, basura del reconocedor. Con el reintento sin
+   año, el segundo intento (que si trajo el titulo bueno) habria funcionado.
+   Sin resolver: la revision con DeepSeek no corrio (arranco y murio sin
+   salida; habia otra sesion de gentle-shell ocupada con el proyecto
+   fase1-drive). Nada de esta funcion esta revisado.
