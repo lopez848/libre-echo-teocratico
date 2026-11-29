@@ -370,6 +370,16 @@ func readFromJW(query, publication, year string) string {
 	found, err := svc.JW.FindCandidates(ctx, query, publication, year)
 	if err != nil {
 		logf("wol find %q (%s %s): %v", query, publication, year, err)
+		// wol matches whole words, so one wrong ending ("la huella" for "las
+		// huellas") empties the search. Offer what is actually there rather
+		// than asking him to guess his own words again.
+		if near, lerr := svc.JW.FindLoose(ctx, query, publication, year); lerr == nil && len(near) > 0 {
+			say := "No encontré ese nombre exacto. ¿Quieres " + near[0].Title
+			if src := wolSource(near[0].Ref); src != "" {
+				say += ", de " + src
+			}
+			return say + "?"
+		}
 		return "No encontré nada en jw.org con ese nombre. ¿De qué publicación y de qué año es?"
 	}
 	// Several could be it and nothing he said settles it: ask instead of

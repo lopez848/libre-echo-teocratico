@@ -312,6 +312,59 @@ func (j *JW) FindCandidates(ctx context.Context, query, publication, year string
 	return ranked, nil
 }
 
+// FindLoose is the last resort when nothing matches what he said word for
+// word. wol matches whole words, so one wrong ending empties the search: the
+// owner asked for "tras la huella de los incas" and the article is "Tras las
+// huellas de los incas" (¡Despertad! 1989). Searching the most distinctive
+// word alone finds it, and the publication he named puts it first.
+//
+// What comes back is never read on its own: it is not what he asked for, so
+// the caller offers it as a question.
+func (j *JW) FindLoose(ctx context.Context, query, publication, year string) ([]wolHit, error) {
+	words := wolTitleWords(wolQuery(query))
+	if len(words) == 0 {
+		return nil, errors.New("wol: nothing to search for")
+	}
+	// Longest first: the distinctive word carries the subject ("incas"),
+	// while the short ones are the glue that the recognizer also mangles.
+	sort.SliceStable(words, func(i, j int) bool { return len(words[i]) > len(words[j]) })
+	queryWords := make(map[string]bool, len(words))
+	for _, w := range words {
+		queryWords[w] = true
+	}
+	for i, word := range words {
+		if i >= 2 {
+			break
+		}
+		page, err := j.get(ctx, j.WOLBase+"/es/wol/s/r4/lp-s?q="+url.QueryEscape(word))
+		if err != nil {
+			return nil, fmt.Errorf("wol search %q: %w", word, err)
+		}
+		hits := ParseWOLSearch(string(page))
+		// Keep only the results that share a word with what he said, then let
+		// the publication and the year he named decide the order.
+		var plausible []wolHit
+		for _, hit := range hits {
+			for _, tw := range wolTitleWords(hit.Title) {
+				if queryWords[tw] {
+					plausible = append(plausible, hit)
+					break
+				}
+			}
+		}
+		if len(plausible) == 0 {
+			continue
+		}
+		sort.SliceStable(plausible, func(a, b int) bool {
+			return wolDecisive(plausible[a], "", publication, year) >
+				wolDecisive(plausible[b], "", publication, year)
+		})
+		logf("wol loose search: %q, %d results, offering %q", word, len(hits), plausible[0].Title)
+		return plausible, nil
+	}
+	return nil, fmt.Errorf("wol: nothing close to %q", query)
+}
+
 // Document brings one wol document, ready to be spoken.
 func (j *JW) Document(ctx context.Context, hit wolHit) (Reading, error) {
 	doc, err := j.get(ctx, fmt.Sprintf("%s/es/wol/d/r4/lp-s/%d", j.WOLBase, hit.Doc))

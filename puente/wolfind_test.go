@@ -556,3 +556,93 @@ func TestReadFromJWReadsWhenOnlyOneFits(t *testing.T) {
 		t.Fatalf("answer %q: with a single clear match it should just read", got)
 	}
 }
+
+// The owner asked for "tras la huella de los incas". The article is real —
+// "Tras las huellas de los incas", ¡Despertad! 1989, document 101989085 —
+// but wol matches whole words, so "huella" against "huellas" returns zero
+// (measured 2026-11-28). Searching the most distinctive word alone finds it,
+// and what he named about the publication puts it first.
+func TestFindLooseFindsItByTheDistinctiveWord(t *testing.T) {
+	wide := wolPage([]wolHit{
+		{Doc: 101998004, Title: "Cómo perdieron los incas su imperio dorado", Ref: "g98 8/1 págs. 13-18 - ¡Despertad! 1998"},
+		{Doc: 101989085, Title: "Tras las huellas de los incas", Ref: "g89 8/2 págs. 15-19 - ¡Despertad! 1989"},
+		{Doc: 101992047, Title: "Una mirada a la edad de oro de los Incas", Ref: "g92 22/1 págs. 24-27 - ¡Despertad! 1992"},
+	})
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("q")
+		asked = append(asked, q)
+		// Only a search for the distinctive word returns anything, like wol.
+		if strings.Contains(q, "huella") || strings.Contains(q, "tras") {
+			_, _ = w.Write([]byte("<html><body><p>nada</p></body></html>"))
+			return
+		}
+		_, _ = w.Write([]byte(wide))
+	}))
+	defer srv.Close()
+	j := &JW{HTTP: srv.Client(), WOLBase: srv.URL}
+
+	got, err := j.FindLoose(context.Background(), "tras la huella de los incas", "Despertad", "1989")
+	if err != nil {
+		t.Fatalf("FindLoose: %v (asked %q)", err, asked)
+	}
+	if len(got) == 0 || got[0].Doc != 101989085 {
+		t.Fatalf("offered %+v, want 101989085 (¡Despertad! 1989)", got)
+	}
+}
+
+// A loose match is never read on its own: it is not what he asked for word
+// for word, so it is offered as a question.
+func TestReadFromJWOffersTheLooseMatchInsteadOfReadingIt(t *testing.T) {
+	wide := wolPage([]wolHit{
+		{Doc: 101989085, Title: "Tras las huellas de los incas", Ref: "g89 8/2 págs. 15-19 - ¡Despertad! 1989"},
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.Path, "/wol/s/") {
+			t.Error("it fetched a document instead of offering the loose match")
+			http.NotFound(w, r)
+			return
+		}
+		q := r.URL.Query().Get("q")
+		if strings.Contains(q, "huella") || strings.Contains(q, "tras") {
+			_, _ = w.Write([]byte("<html><body><p>nada</p></body></html>"))
+			return
+		}
+		_, _ = w.Write([]byte(wide))
+	}))
+	defer srv.Close()
+	jwReadingServer(t, &JW{HTTP: srv.Client(), WOLBase: srv.URL})
+
+	got := readFromJW("tras la huella de los incas", "Despertad", "1989")
+	if !strings.Contains(got, "Tras las huellas de los incas") {
+		t.Fatalf("answer %q should offer the article it did find", got)
+	}
+	if !isQuestion(got) {
+		t.Fatalf("answer %q must be a question so the microphone opens", got)
+	}
+	if strings.Contains(got, "Voy a leer") {
+		t.Fatalf("answer %q read a document he did not ask for word for word", got)
+	}
+}
+
+// The owner's second ask, against the live site: he says "tras la huella de
+// los incas" and the article is "Tras las huellas de los incas".
+func TestWOLLiveOffersTheIncasArticle(t *testing.T) {
+	if os.Getenv("WOL_LIVE") == "" {
+		t.Skip("live site not asked for: set WOL_LIVE=1")
+	}
+	j := &JW{HTTP: &http.Client{Timeout: 20 * time.Second}, WOLBase: "https://wol.jw.org"}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	if _, _, err := j.FindReading(ctx, "tras la huella de los incas", "Despertad", "1989"); err == nil {
+		t.Error("the exact search should still find nothing: wol matches whole words")
+	}
+	near, err := j.FindLoose(ctx, "tras la huella de los incas", "Despertad", "1989")
+	if err != nil {
+		t.Fatalf("FindLoose on the live site: %v", err)
+	}
+	t.Logf("offering doc=%d %q (%s)", near[0].Doc, near[0].Title, near[0].Ref)
+	if near[0].Doc != 101989085 {
+		t.Errorf("offered %d (%q), want 101989085 Tras las huellas de los incas", near[0].Doc, near[0].Title)
+	}
+}

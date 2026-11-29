@@ -79,6 +79,21 @@ S8 Si hay varios candidatos, preguntar cual (decision del dueno el
      "sí" basta, porque el seguimiento devuelve esa pregunta al modelo como
      historial y el titulo completo viaja con ella.
 
+S9 Ofrecer lo que si existe cuando el nombre no calza (del log del aparato,
+   2026-11-28). El dueno pidio "tras la huella de los incas" y no encontro
+   nada tres veces. El articulo es real: "Tras las huellas de los incas",
+   documento 101989085, g89 8/2 pags. 15-19, ¡Despertad! 1989. wol busca
+   palabras completas, asi que "huella" no encuentra "huellas" y una sola
+   palabra mal terminada deja la busqueda en cero. Comprobado el mismo dia:
+   "huella de los incas" y "huella incas" dan 0 resultados, "los incas" da
+   40 y entre ellos esta el articulo.
+   - Cuando nada calza palabra por palabra, se busca la palabra mas
+     distintiva sola (las mas largas primero, hasta dos intentos) y se
+     conservan los resultados que comparten alguna palabra con lo pedido.
+   - Lo que el dueno nombro ordena esos candidatos.
+   - Eso NUNCA se lee solo: no es lo que pidio, asi que se ofrece como
+     pregunta ("No encontré ese nombre exacto. ¿Quieres X, de Y?").
+
 S4 Decir lo que encontro. Antes de leer, el parlante dice en una frase que
    publicacion abrio. Si no encuentra nada, lo dice y no inventa. Las
    publicaciones y los años salen de lo que devuelve wol, nunca de la
@@ -117,6 +132,13 @@ T4 [S1] desplegar y leer el articulo del pedido — ruta inline.
     "buses":{"announcement":true}}`, y en el log
     `follow-up: not armed, the bridge is reading or playing something`, que es
     el arreglo de S7 evitando el corte.
+T9 [S9] ofrecer el articulo que si existe — ruta inline.
+    [x] hecho (2026-11-28). `FindLoose` en `wolfind.go` y su uso en
+    `readFromJW`. RED: `j.FindLoose undefined`. GREEN: 2 pruebas con el caso
+    del dueno mas la prueba en vivo `TestWOLLiveOffersTheIncasArticle`, que
+    contra wol.jw.org registra `wol loose search: "incas", 40 results,
+    offering "Tras las huellas de los incas"` y comprueba el documento
+    101989085.
 T8 [S8] preguntar cual cuando hay varios — ruta inline.
     [x] hecho (2026-11-28). `wolTitleScore`, `wolDecisive`, `rankWOLHits`,
     `wolAmbiguous`, `FindCandidates` y `Document`; `FindReading` queda como
@@ -247,3 +269,14 @@ L8 2026-11-28. Cuarto intento del dueno, y el primero que sale entero: pidio
    Nota de trabajo: no se desplego mientras el aparato leia, porque reiniciar
    el puente corta la lectura; se espero a que el mezclador quedara en
    `idle`.
+
+L9 2026-11-28. Quinto intento del dueno, con otro articulo, y el fallo ya no
+   estaba en el puente sino en como busca wol. Pidio "tras la huella de los
+   incas" y no habia nada; el articulo existe y se llama "Tras las huellas
+   de los incas" (plural). wol busca palabras completas: "huella" nunca
+   encuentra "huellas".
+   El puente no se habia equivocado al decir que no encontraba nada, pero
+   repetir "¿De qué publicación y de qué año es?" tres veces no le sirve a
+   nadie cuando el aparato tiene el articulo a un paso. De ahi S9/T9.
+   Dato de camino: el indice local del MCP no tiene ese articulo, asi que la
+   fuente fue wol, no el corpus del dueno.
