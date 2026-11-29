@@ -373,7 +373,9 @@ func readFromJW(query, publication, year string) string {
 		if hit.Doc != 0 {
 			return "Encontré " + hit.Title + " pero no pude abrirlo."
 		}
-		return "No encontré nada en jw.org con ese nombre. Dímelo de otra forma o dime la publicación y el año."
+		// A question with its marks, so the microphone opens on the rule and
+		// not on a heuristic about imperative sentences.
+		return "No encontré nada en jw.org con ese nombre. ¿De qué publicación y de qué año es?"
 	}
 	say := "Voy a leer " + r.Title
 	if src := wolSource(hit.Ref); src != "" {

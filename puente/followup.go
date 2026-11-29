@@ -143,8 +143,13 @@ var askingOpeners = []string{
 	"dime", "dinos", "me dices", "me puedes decir", "puedes decirme",
 	"quieres", "quisieras", "deseas", "prefieres", "te gustaria",
 	"cual", "cuales", "cuanto", "cuanta", "cuantos", "cuantas",
-	"quien", "quienes", "que ", "necesito saber", "confirmas",
+	"quien", "quienes", "necesito saber", "confirmas",
 }
+
+// "que" only opens a question at the very start of a reply. In a later
+// sentence it is almost always a farewell ("Que descanses."), and opening
+// the microphone for those would be worse than missing a question.
+const askingFirstOnly = "que "
 
 // isQuestion reports whether a spoken reply is waiting for an answer.
 //
@@ -157,10 +162,26 @@ func isQuestion(reply string) bool {
 	if strings.ContainsAny(reply, "?¿") {
 		return true
 	}
-	q := fold(reply)
-	for _, open := range askingOpeners {
-		if strings.HasPrefix(q, open) {
+	// The ask can be in any sentence, not the first: the bridge's own "No
+	// encontré nada en jw.org con ese nombre. Dímelo de otra forma o dime la
+	// publicación y el año." left the microphone shut four times in one night
+	// because only the start of the whole reply was checked.
+	// Split before folding: fold drops punctuation, so the sentences have to
+	// be cut out of the original text.
+	for i, raw := range strings.FieldsFunc(reply, func(r rune) bool {
+		return r == '.' || r == '!' || r == '\n' || r == ';'
+	}) {
+		sentence := fold(raw)
+		if sentence == "" {
+			continue
+		}
+		if i == 0 && strings.HasPrefix(sentence, askingFirstOnly) {
 			return true
+		}
+		for _, open := range askingOpeners {
+			if strings.HasPrefix(sentence, open) {
+				return true
+			}
 		}
 	}
 	return false

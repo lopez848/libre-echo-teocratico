@@ -66,6 +66,20 @@ S6 Preguntas sin signos (reporte del dueno el 2026-11-28: "no quedo
    - Y se ataca la raiz: el prompt del sistema le pide al modelo que
      pregunte en una frase corta y con sus signos.
 
+S8 La peticion puede estar en cualquier frase, no en la primera (reporte del
+   dueno el 2026-11-28: "al hacer la primera pregun ella volvio a preguntar
+   que le diera que publicacion y año si no me equivoco pero no abrio el
+   microfono"). El log le da la razon cuatro veces: la respuesta
+   "No encontré nada en jw.org con ese nombre. Dímelo de otra forma o dime la
+   publicacion y el año." pide un dato y no armaba, porque la palabra de
+   peticion esta en la SEGUNDA frase y solo se miraba el arranque del texto
+   entero. Ahora se mira el arranque de cada frase. "que" sigue valiendo solo
+   en la primera, porque en una frase posterior casi siempre es despedida
+   ("Que descanses").
+   Y se arregla la causa: ese texto del puente ahora es una pregunta con sus
+   signos ("¿De qué publicación y de qué año es?"), para no depender de la
+   heuristica.
+
 S4 Lo que no cambia. Un turno que no termina en pregunta no abre el
    microfono ni guarda nada. Las palabras de parada, los controles y la
    lectura en curso siguen igual que antes.
@@ -89,6 +103,12 @@ T3 [S1 S4] engancharlo en el handler de voz — ruta inline.
     GREEN: 5 pruebas sobre el handler, una de ellas prueba que el camino
     remoto (ntfy) no abre el microfono. Suite completa 19.9 s, `vet` limpio,
     cruzada a ARM.
+T8 [S8] detectar la peticion en cualquier frase — ruta inline.
+    [x] hecho (2026-11-28). RED: las tres frases del log daban
+    `isQuestion = false`. Un detalle que costo un ciclo: `fold` borra la
+    puntuacion, asi que las frases hay que cortarlas del texto original
+    antes de normalizar. GREEN: incluye que "Son las ocho y media. Que
+    descanses." sigue sin abrir el microfono.
 T5 [S5] seguir escuchando cuando no entiende — ruta inline.
     [x] hecho (2026-11-28). `asksToRepeat`, `miss`/`heard` y el switch del
     handler. RED: `undefined: asksToRepeat`, `undefined: followUpMaxMisses`.
@@ -251,3 +271,11 @@ L8 2026-11-28. El dueno: "no quedo escuchando y cuano lo pregunta es muy
    dato: se agrego `long reply: N chars, M pieces the bridge speaks itself`
    al log para saber si la respuesta cortada venia partida. Pendiente de que
    el dueno repita una pregunta larga.
+
+L9 2026-11-28. El dueno noto que cuando el puente le pedia la publicacion y
+   el año, el microfono no se abria. Tenia razon y el log lo mostraba cuatro
+   veces seguidas: mi deteccion mira el arranque del texto, y la peticion
+   iba en la segunda frase (S8, T8). Es el mismo error de fondo que ya
+   aparecio dos veces en esta funcion: colgar el microfono de la forma del
+   texto en vez de de lo que el puente esta haciendo. Esta vez se arreglo por
+   los dos lados, la deteccion y el texto.

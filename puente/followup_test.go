@@ -696,3 +696,33 @@ func TestShouldFollowUpNotWhileReading(t *testing.T) {
 		t.Error("nothing arms while the bridge is speaking its own content")
 	}
 }
+
+// From the device log, four times in one night: "No encontré nada en jw.org
+// con ese nombre. Dímelo de otra forma o dime la publicación y el año." asks
+// the owner for something and the microphone stayed shut, because the asking
+// word is in the SECOND sentence and the opener check only looked at the
+// start of the whole reply.
+func TestIsQuestionCatchesAnAskInALaterSentence(t *testing.T) {
+	asks := []string{
+		"No encontré nada en jw.org con ese nombre. Dímelo de otra forma o dime la publicación y el año.",
+		"Ya quedó. Dime cuál sigue.",
+		"Hay dos. Cuál pongo",
+	}
+	for _, s := range asks {
+		if !isQuestion(s) {
+			t.Errorf("isQuestion(%q) = false: it asks for something and would be ignored", s)
+		}
+	}
+	// A farewell is not a question, even though it starts with "que".
+	plain := []string{
+		"Son las ocho y media. Que descanses.",
+		"Listo. Que lo disfrutes.",
+		"Abriendo youtube en el TV de Sala.",
+		"Pongo el audio del estudio de La Atalaya de esta semana: El amor nunca falla.",
+	}
+	for _, s := range plain {
+		if isQuestion(s) {
+			t.Errorf("isQuestion(%q) = true: the microphone would open for nothing", s)
+		}
+	}
+}
