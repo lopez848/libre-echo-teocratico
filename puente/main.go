@@ -547,12 +547,21 @@ var proseCall = regexp.MustCompile(`^([a-z_]+)((?:[\s,]*(?:con|y|and)?[\s,]*[a-z
 
 var proseArg = regexp.MustCompile(`([a-z_]+)\s*[:=]\s*(?:"([^"]*)"|\x{201c}([^\x{201d}]*)\x{201d}|'([^']*)'|\x{00ab}([^\x{00bb}]*)\x{00bb}|([^\s,]+))`)
 
+// parenCall matches the call written the way code looks, with the named
+// arguments inside parentheses: read_jw(query="...", publication="...").
+var parenCall = regexp.MustCompile(`(?s)^([a-z_]+)\s*\((.*)\)[\s.]*$`)
+
 // proseToolCall reads that sentence back into a call.
 //
 // The owner heard the speaker say «read_jw con query=...» out loud, because
 // the model described the call rather than making it. Speaking a tool call is
-// never the right answer, so the bridge runs it instead.
+// never the right answer, so the bridge runs it instead. On 2026-11-29 it
+// wrote the same call with parentheses, so those come off first: the pairs
+// inside them are the same pairs.
 func proseToolCall(c string) (string, string, bool) {
+	if p := parenCall.FindStringSubmatch(c); p != nil {
+		c = p[1] + " " + p[2]
+	}
 	m := proseCall.FindStringSubmatch(c)
 	if m == nil {
 		return "", "", false

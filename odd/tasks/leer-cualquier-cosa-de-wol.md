@@ -156,6 +156,14 @@ S16 Usar los operadores que wol documenta (investigacion en la red pedida por
    todas las palabras pierde el articulo
    ("que* & tal* & sale* & predicar* & domingo*", 3 resultados, ninguno es).
 
+S17 Ejecutar tambien la llamada escrita como codigo (log del aparato,
+   2026-11-29). El parlante leyo en voz alta:
+     read_jw(query="Que hacer cuando la soledad duele", publicati...
+   El modelo escribio la llamada con parentesis, forma que ni `textCall`
+   (espera un objeto JSON) ni `proseCall` (espera pares sueltos) reconocia.
+   Una llamada a una herramienta nunca es una respuesta hablada: los
+   parentesis se quitan y los pares de dentro se leen igual.
+
 S4 Decir lo que encontro. Antes de leer, el parlante dice en una frase que
    publicacion abrio. Si no encuentra nada, lo dice y no inventa. Las
    publicaciones y los años salen de lo que devuelve wol, nunca de la
@@ -281,6 +289,13 @@ T5 [S5] un año o una publicacion mal oidos no pueden vaciar la busqueda —
     [x] hecho (2026-11-28). RED: `FindReading with a misheard year: wol:
     nothing found`. GREEN: 3 pruebas nuevas mas la prueba en vivo, que ahora
     busca tambien con el año 2020 que produjo el reconocedor esa noche.
+
+T17 [S17] ejecutar la llamada escrita con parentesis — ruta inline.
+    [x] hecho (2026-11-29). `parenCall` en `main.go`, aplicado al principio de
+    `proseToolCall`. RED: `TestTextToolCallWrittenLikeCode` fallo con
+    `textToolCall("read_jw(query=\"Que hacer cuando la soledad duele\", ...)")
+    did not recognize a call`. GREEN: la prueba pasa, `go vet` limpio y
+    `go test -race ./...` en verde (25.6 s).
 
 ## Log
 
@@ -462,3 +477,19 @@ L14 2026-11-29. "antes de seguir investiga en la red el problema q tenemos
    "Token validation error" al pedirla sin cabecera). No se probo: mandar la
    cabecera `Authorization` quedo bloqueado por el clasificador de permisos y
    el dueno tiene que decidir si se prueba.
+
+L15 2026-11-29. "sube los comits y mira los logs". Los 27 commits de
+   `feat/tv-control` quedaron en el remoto (1d4d4ac..7a211fb). Al leer los
+   logs aparecieron defectos ya corregidos, asi que comprobe el binario del
+   aparato: `/data/libreecho/local/services/puente/puente` era del 29 a las
+   06:11, contenia la cadena vieja "after dropping" y no tenia ni
+   "wol search step" ni "signo de apertura". Es decir, los ultimos despliegues
+   NO habian reemplazado el archivo y el dueno probo durante horas un binario
+   viejo. Desde ahora el despliegue se verifica comparando el proceso con el
+   archivo instalado:
+     grep -ac "<cadena nueva>" /proc/$(pidof puente)/exe
+     cmp -s /proc/$(pidof puente)/exe <ruta instalada>
+   Respaldo del binario viejo: `puente.bak-2026-11-29-wol`. Tras instalar el
+   build correcto y reiniciar: `service.puente=running`, `running=installed`.
+   El unico defecto del log que ningun arreglo cubria era la llamada escrita
+   con parentesis: queda en S17/T17.

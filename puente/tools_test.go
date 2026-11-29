@@ -310,3 +310,37 @@ func TestTextToolCallWrittenAsProse(t *testing.T) {
 		}
 	}
 }
+
+// TestTextToolCallWrittenLikeCode covers the form the owner heard on
+// 2026-11-29: the model wrote the call the way code looks, with parentheses
+// around named arguments, and the speaker read it out loud.
+func TestTextToolCallWrittenLikeCode(t *testing.T) {
+	for _, tc := range []struct {
+		said string
+		want string
+	}{
+		{
+			`read_jw(query="Qué hacer cuando la soledad duele", publication="La Atalaya")`,
+			`{"publication":"La Atalaya","query":"Qué hacer cuando la soledad duele"}`,
+		},
+		{
+			`read_jw(query="Tras la huella de los incas")`,
+			`{"query":"Tras la huella de los incas"}`,
+		},
+		{
+			`read_jw(query='Hacer buenos amigos', year=2026).`,
+			`{"query":"Hacer buenos amigos","year":"2026"}`,
+		},
+	} {
+		name, args, ok := textToolCall(tc.said)
+		if !ok {
+			t.Fatalf("textToolCall(%q) did not recognize a call", tc.said)
+		}
+		if name != "read_jw" {
+			t.Errorf("textToolCall(%q) name = %q, want read_jw", tc.said, name)
+		}
+		if args != tc.want {
+			t.Errorf("textToolCall(%q) args = %q, want %q", tc.said, args, tc.want)
+		}
+	}
+}
