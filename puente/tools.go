@@ -39,6 +39,7 @@ var toolSpecs = json.RawMessage(`[
 {"type":"function","function":{"name":"jw_help","description":"List everything you can do with jw.org and wol.jw.org (readings, Bible, music) and how to ask for each, when the user asks what you can do with jw.org.","parameters":{"type":"object","properties":{}}}},
 {"type":"function","function":{"name":"read_weekly_bible_reading","description":"Read aloud this week's Bible reading (lectura de la Biblia de la semana) from the workbook.","parameters":{"type":"object","properties":{"week":{"type":"string","enum":["esta","siguiente"]}}}}},
 {"type":"function","function":{"name":"read_bible","description":"Read a Bible chapter or verses aloud, e.g. 'lee Juan 3:16' (book Juan, chapter 3, verse_start 16), 'lee el Salmo 23' (whole chapter: omit verses).","parameters":{"type":"object","properties":{"book":{"type":"string","description":"Spanish book name, e.g. Juan, Salmos, Primera de Juan"},"chapter":{"type":"integer"},"verse_start":{"type":"integer"},"verse_end":{"type":"integer"}},"required":["book","chapter"]}}},
+{"type":"function","function":{"name":"read_jw","description":"Search jw.org / wol.jw.org for any article, chapter or publication the owner names and read it aloud. Use it for anything that is not this week's Watchtower study, workbook, book study, weekly Bible reading or a Bible chapter: an old article, a magazine from a given year, a chapter of a book, a Kingdom Ministry article. query: the title or subject exactly as the owner said it. publication: the publication he named, if any (La Atalaya, Despertad, Ministerio del Reino, the name of a book). year: the year he named, if any.","parameters":{"type":"object","properties":{"query":{"type":"string","description":"The title or subject, in the owner's own words"},"publication":{"type":"string"},"year":{"type":"string"}},"required":["query"]}}},
 {"type":"function","function":{"name":"resume_reading","description":"Continue the last long reading where it stopped ('continúa la lectura', 'sigue leyendo').","parameters":{"type":"object","properties":{}}}},
 {"type":"function","function":{"name":"read_paragraph","description":"Read from a given paragraph of the current reading, or of this week's Watchtower study article ('lee el párrafo 5').","parameters":{"type":"object","properties":{"paragraph":{"type":"integer"}},"required":["paragraph"]}}},
 {"type":"function","function":{"name":"play_jw_music","description":"Play a music section from jw.org in random order, e.g. 'reproduce desde jw.org Música internacional'.","parameters":{"type":"object","properties":{"collection":{"type":"string","enum":["Música internacional","Canciones originales","Cantemos con gozo a Jehová (para las reuniones)","Cantemos con gozo a Jehová (cantadas)","Cantemos con gozo a Jehová (instrumental)","Cantemos a Jehová (coro y orquesta)","Canciones para niños","Melodías del Reino"]}},"required":["collection"]}}},
@@ -139,6 +140,8 @@ func Exec(api API, name, args string) string {
 		return readWeeklyBible(strArg(a, "week"))
 	case "read_bible":
 		return readBible(strArg(a, "book"), intArg(a, "chapter"), intArg(a, "verse_start"), intArg(a, "verse_end"))
+	case "read_jw":
+		return readFromJW(strArg(a, "query"), strArg(a, "publication"), strArg(a, "year"))
 	case "resume_reading":
 		return resumeReading()
 	case "read_paragraph":

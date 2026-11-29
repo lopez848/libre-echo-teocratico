@@ -290,6 +290,7 @@ var jwFeatures = []struct {
 	{[]string{"read_book_study"}, "Leer el estudio de libro de la congregación: «lee el estudio de libro»."},
 	{[]string{"read_weekly_bible_reading"}, "Leer la lectura bíblica de la semana: «lee la lectura bíblica de esta semana»."},
 	{[]string{"read_bible"}, "Leer cualquier capítulo o versículo de la Biblia: «lee Juan 3, versículo 16» o «lee el Salmo 23»."},
+	{[]string{"read_jw"}, "Leer cualquier otra cosa de jw.org: un artículo viejo, una revista de un año, un capítulo de un libro. Dime el nombre y, si lo sabes, la publicación y el año: «léeme el artículo del Ministerio del Reino del 2011 que se llama ¿Qué tal si sale a predicar los domingos?»."},
 	{[]string{"play_jw_music"}, "Poner música de jw.org: «pon Música internacional» o «pon Canciones originales»."},
 	{[]string{"play_morning_worship"}, "Poner la adoración matutina más reciente: «pon la adoración matutina más reciente», o varias en orden aleatorio: «pon adoraciones matutinas»."},
 	{[]string{"play_jw_broadcasting"}, "Poner JW Broadcasting: «pon el programa mensual de JW Broadcasting» para el de este mes, o «pon discursos», «pon experiencias», «pon producciones», «pon videos para niños», «para jóvenes» o «para la familia», «pon la graduación de Galaad», «pon la reunión anual», «pon programas especiales» o «pon la asamblea regional». Las producciones van con audiodescripción, que cuenta lo que pasa en pantalla."},
@@ -350,4 +351,33 @@ func playMorningWorship(mode string) string {
 		return failed(err)
 	}
 	return "Poniendo adoraciones matutinas en orden aleatorio. Empieza " + spoken(first.Title) + "."
+}
+
+// readFromJW searches wol for whatever the owner named and reads it.
+//
+// Unlike the other readings, nothing here is known in advance: the
+// publication and the year said out loud come from what wol returned, so the
+// answer can never claim to have opened something it did not.
+func readFromJW(query, publication, year string) string {
+	if svc.JW == nil {
+		return "Todavía no puedo buscar en jw.org."
+	}
+	if strings.TrimSpace(query) == "" {
+		return "Dime el nombre del artículo o del capítulo que quieres que lea."
+	}
+	ctx, cancel := wolCtx()
+	defer cancel()
+	r, hit, err := svc.JW.FindReading(ctx, query, publication, year)
+	if err != nil {
+		logf("wol find %q (%s %s): %v", query, publication, year, err)
+		if hit.Doc != 0 {
+			return "Encontré " + hit.Title + " pero no pude abrirlo."
+		}
+		return "No encontré nada en jw.org con ese nombre. Dímelo de otra forma o dime la publicación y el año."
+	}
+	say := "Voy a leer " + r.Title
+	if src := wolSource(hit.Ref); src != "" {
+		say += ", de " + src
+	}
+	return startReading(r, say+".", false)
 }

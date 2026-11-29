@@ -58,7 +58,15 @@ T2 [S3] leer un documento cualquiera de wol — ruta delegada (Codex) mas una
     "Párrafo 1. Pregunta: ¿Qué nos enseña lo que hicieron Pablo…" y sigue con
     el parrafo.
 T3 [S2 S4] la herramienta de voz y su cableado — ruta inline.
+    [x] hecho. `FindReading` y `wolSource` en `wolfind.go`, `readFromJW` en
+    `wol_tools.go`, la herramienta `read_jw` en `tools.go`, su entrada en
+    `jwFeatures` (la ayuda) y una linea en el prompt del sistema.
+    RED: `j.FindReading undefined`, `undefined: wolQuery`. GREEN: 9 pruebas
+    nuevas, entre ellas que la respuesta hablada nombra la publicacion que
+    devolvio wol y que si no encuentra nada no lee otra cosa.
 T4 [S1] desplegar y leer el articulo del pedido — ruta inline.
+    [ ] desplegado (`service.puente=running`); falta que el dueno lo pida por
+    voz.
 
 ## Log
 
@@ -98,3 +106,18 @@ L3 2026-11-28. El dueno pidio "usa a codex" y despues "que dice codex".
    que descubrio el defecto de las preguntas. Borre su test de depuracion
    mio y sus rutas temporales (`/tmp/libreecho-gocache.*`,
    `/tmp/libreecho-wol-fixture-backup.*`).
+
+L4 2026-11-28. Lo que la prueba contra el sitio real descubrio y ninguna
+   prueba con fixture podia: los signos de interrogacion rompen la busqueda
+   de wol. Medido el mismo dia: `¿Qué tal si sale a predicar los domingos?`
+   devuelve 0 resultados y las mismas palabras sin signos devuelven 3. El
+   fixture pasaba porque lo baje sin signos, y el dueno (y el modelo) dicen
+   la frase con signos, mas ahora que el prompt le pide escribirlos. `wolQuery`
+   los quita, junto con las comillas; los acentos se quedan, que esos si
+   funcionan.
+   La prueba en vivo (`TestWOLLiveFindsTheOwnersArticle`, se salta sin
+   `WOL_LIVE=1`) ahora pasa contra wol.jw.org: documento 202011166, ref
+   "km 5/11 pág. 2 - Ministerio del Reino 2011", 4 piezas.
+   Segunda vez en la misma sesion que un falso le da la razon al cliente y
+   solo el sistema real descubre el error: la primera fue `askToListen` sin
+   `args`.

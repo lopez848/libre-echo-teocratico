@@ -1,7 +1,10 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -192,4 +195,62 @@ func ParseWOLDocument(page string) (Reading, error) {
 		return reading, errors.New("wol document: no text found")
 	}
 	return reading, nil
+}
+
+// wolQuery cleans what the owner said into something wol can search.
+//
+// The Spanish question marks break the search outright: on 2026-11-28 the
+// live site returned 0 results for "¿Qué tal si sale a predicar los
+// domingos?" and 3 for the same words without them. Quotes do the same, and
+// the model writes both. Accents are kept: those work.
+func wolQuery(s string) string {
+	s = strings.Map(func(r rune) rune {
+		switch r {
+		case '¿', '?', '¡', '!', '«', '»', '"', '\u201c', '\u201d', '\u2018', '\u2019':
+			return -1
+		}
+		return r
+	}, s)
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// FindReading searches wol for what the owner asked for and brings back the
+// document itself, ready to be spoken.
+//
+// The search is the owner's own words: wol indexes the text, so its own
+// ranking does most of the work, and pickWOLHit only has to refuse the
+// results that merely cite what he asked for.
+func (j *JW) FindReading(ctx context.Context, query, publication, year string) (Reading, wolHit, error) {
+	query = wolQuery(query)
+	if query == "" {
+		return Reading{}, wolHit{}, errors.New("wol: nothing to search for")
+	}
+	u := j.WOLBase + "/es/wol/s/r4/lp-s?q=" + url.QueryEscape(query)
+	page, err := j.get(ctx, u)
+	if err != nil {
+		return Reading{}, wolHit{}, fmt.Errorf("wol search: %w", err)
+	}
+	hit, ok := pickWOLHit(ParseWOLSearch(string(page)), query, publication, year)
+	if !ok {
+		return Reading{}, wolHit{}, fmt.Errorf("wol: nothing found for %q", query)
+	}
+	doc, err := j.get(ctx, fmt.Sprintf("%s/es/wol/d/r4/lp-s/%d", j.WOLBase, hit.Doc))
+	if err != nil {
+		return Reading{}, hit, fmt.Errorf("wol document %d: %w", hit.Doc, err)
+	}
+	r, err := ParseWOLDocument(string(doc))
+	if err != nil {
+		return Reading{}, hit, fmt.Errorf("wol document %d: %w", hit.Doc, err)
+	}
+	return r, hit, nil
+}
+
+// wolSource turns the reference wol reports ("km 5/11 pág. 2 - Ministerio del
+// Reino 2011") into the publication to say out loud. Spoken answers name the
+// publication from this, never from the model's own memory.
+func wolSource(ref string) string {
+	if i := strings.LastIndex(ref, " - "); i >= 0 {
+		return strings.TrimSpace(ref[i+3:])
+	}
+	return strings.TrimSpace(ref)
 }

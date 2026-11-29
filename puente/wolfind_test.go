@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func searchFixture(t *testing.T) string {
@@ -150,5 +154,197 @@ func TestParseWOLDocumentReadsThePrintedQuestions(t *testing.T) {
 	}
 	if !strings.Contains(first, "Párrafo 1. Pregunta:") {
 		t.Errorf("piece 0 should announce the paragraph like the Watchtower one: %q", first)
+	}
+}
+
+// fakeWOL serves the two real fixtures: the search page and the article.
+func fakeWOLSite(t *testing.T, asked *string) *JW {
+	t.Helper()
+	search, err := os.ReadFile("testdata/wol-search-domingos.html")
+	if err != nil {
+		t.Fatalf("fixture: %v", err)
+	}
+	article, err := os.ReadFile("testdata/wol-km-201105-article.html")
+	if err != nil {
+		t.Fatalf("fixture: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/wol/s/"):
+			if asked != nil {
+				*asked = r.URL.Query().Get("q")
+			}
+			_, _ = w.Write(search)
+		case strings.HasSuffix(r.URL.Path, "/202011166"):
+			_, _ = w.Write(article)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return &JW{HTTP: srv.Client(), WOLBase: srv.URL}
+}
+
+func TestFindReadingPicksTheArticleAndBringsIt(t *testing.T) {
+	var asked string
+	j := fakeWOLSite(t, &asked)
+	r, hit, err := j.FindReading(context.Background(), "¿Qué tal si sale a predicar los domingos?", "Ministerio del Reino", "2011")
+	if err != nil {
+		t.Fatalf("FindReading: %v", err)
+	}
+	if hit.Doc != 202011166 {
+		t.Fatalf("brought document %d (%q), want the article 202011166", hit.Doc, hit.Title)
+	}
+	if !strings.Contains(r.Title, "predicar los domingos") || len(r.Pieces) == 0 {
+		t.Fatalf("reading %q with %d pieces", r.Title, len(r.Pieces))
+	}
+	if !strings.Contains(hit.Ref, "Ministerio del Reino 2011") {
+		t.Errorf("ref %q: the spoken answer names the publication from this", hit.Ref)
+	}
+	if !strings.Contains(asked, "predicar los domingos") {
+		t.Errorf("wol was asked %q: the owner's own words must reach the search", asked)
+	}
+}
+
+// Nothing found means saying so, never reading another document.
+func TestFindReadingFailsWhenNothingMatches(t *testing.T) {
+	j := fakeWOLSite(t, nil)
+	if _, hit, err := j.FindReading(context.Background(), "cómo criar gallinas ponedoras", "", ""); err == nil {
+		t.Fatalf("brought %+v for something that is not there", hit)
+	}
+}
+
+// A document the search names but the site will not serve must fail, not come
+// back empty and be read as silence.
+func TestFindReadingFailsWhenTheDocumentIsGone(t *testing.T) {
+	search, err := os.ReadFile("testdata/wol-search-domingos.html")
+	if err != nil {
+		t.Fatalf("fixture: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/wol/s/") {
+			_, _ = w.Write(search)
+			return
+		}
+		http.Error(w, "gone", http.StatusNotFound)
+	}))
+	defer srv.Close()
+	j := &JW{HTTP: srv.Client(), WOLBase: srv.URL}
+	if _, _, err := j.FindReading(context.Background(), "¿Qué tal si sale a predicar los domingos?", "", "2011"); err == nil {
+		t.Fatal("a document that could not be fetched was reported as a reading")
+	}
+}
+
+func jwReadingServer(t *testing.T, j *JW) {
+	t.Helper()
+	old := *svc
+	t.Cleanup(func() { svc.Reader.Stop(); *svc = old })
+	svc.JW = j
+	svc.Reader = &Reader{Voice: &fakeVoice{}, Poll: 2 * time.Millisecond,
+		Idle: 5 * time.Millisecond, StartWait: 5 * time.Millisecond}
+}
+
+// The spoken answer names the publication wol reported, never one the model
+// remembers.
+func TestReadFromJWNamesWhatItOpened(t *testing.T) {
+	jwReadingServer(t, fakeWOLSite(t, nil))
+	got := readFromJW("¿Qué tal si sale a predicar los domingos?", "Ministerio del Reino", "2011")
+	if !strings.Contains(got, "predicar los domingos") {
+		t.Errorf("answer %q does not name the article", got)
+	}
+	if !strings.Contains(got, "Ministerio del Reino 2011") {
+		t.Errorf("answer %q does not name the publication wol reported", got)
+	}
+}
+
+// Finding nothing is its own answer: it must not read something else and must
+// tell the owner how to help.
+func TestReadFromJWSaysWhenItFoundNothing(t *testing.T) {
+	jwReadingServer(t, fakeWOLSite(t, nil))
+	got := readFromJW("cómo criar gallinas ponedoras", "", "")
+	if !strings.Contains(got, "No encontré") {
+		t.Fatalf("answer %q should say it found nothing", got)
+	}
+	if strings.Contains(got, "Voy a leer") {
+		t.Fatalf("answer %q reads something the owner never asked for", got)
+	}
+}
+
+func TestReadFromJWAsksForAName(t *testing.T) {
+	jwReadingServer(t, fakeWOLSite(t, nil))
+	if got := readFromJW("  ", "La Atalaya", "2011"); !strings.Contains(got, "Dime") {
+		t.Fatalf("answer %q", got)
+	}
+}
+
+// wol reports "km 5/11 pág. 2 - Ministerio del Reino 2011": only the part
+// after the dash is a publication anyone says out loud.
+func TestWOLSourceKeepsThePublication(t *testing.T) {
+	cases := map[string]string{
+		"km 5/11 pág. 2 - Ministerio del Reino 2011": "Ministerio del Reino 2011",
+		"w22 enero págs. 8-13 - La Atalaya 2022":     "La Atalaya 2022",
+		"Ministerio del Reino 2011":                  "Ministerio del Reino 2011",
+		"":                                           "",
+	}
+	for ref, want := range cases {
+		if got := wolSource(ref); got != want {
+			t.Errorf("wolSource(%q) = %q, want %q", ref, got, want)
+		}
+	}
+}
+
+// A fixture agrees with whatever the parser expects, so only the live site
+// can prove the search still works. Skipped unless WOL_LIVE is set:
+//
+//	WOL_LIVE=1 go test -run TestWOLLive -v
+func TestWOLLiveFindsTheOwnersArticle(t *testing.T) {
+	if os.Getenv("WOL_LIVE") == "" {
+		t.Skip("live site not asked for: set WOL_LIVE=1")
+	}
+	j := &JW{HTTP: &http.Client{Timeout: 20 * time.Second}, WOLBase: "https://wol.jw.org"}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	r, hit, err := j.FindReading(ctx, "¿Qué tal si sale a predicar los domingos?", "Ministerio del Reino", "2011")
+	if err != nil {
+		t.Fatalf("FindReading on the live site: %v", err)
+	}
+	t.Logf("doc=%d ref=%q title=%q pieces=%d", hit.Doc, hit.Ref, r.Title, len(r.Pieces))
+	if hit.Doc != 202011166 {
+		t.Errorf("live search picked document %d (%q), want 202011166", hit.Doc, hit.Title)
+	}
+	if len(r.Pieces) == 0 || !strings.Contains(r.Pieces[0].Text, "Era un sábado") {
+		t.Errorf("first piece is not the article's first paragraph: %+v", r.Pieces)
+	}
+}
+
+// wol finds nothing when the query carries the Spanish question marks:
+// measured on the live site 2026-11-28, "¿Qué tal si sale a predicar los
+// domingos?" returns 0 results and the same words without the marks return 3.
+// The owner says the marks and the model writes them, so they are stripped
+// before asking.
+func TestWOLQueryDropsTheMarksThatBreakTheSearch(t *testing.T) {
+	cases := map[string]string{
+		"¿Qué tal si sale a predicar los domingos?": "Qué tal si sale a predicar los domingos",
+		"«Sé feliz»":                                "Sé feliz",
+		"¡Mira!":                                    "Mira",
+		"  dos   espacios  ":                        "dos espacios",
+		"Juan 3:16":                                 "Juan 3:16",
+	}
+	for in, want := range cases {
+		if got := wolQuery(in); got != want {
+			t.Errorf("wolQuery(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// And the cleaned query is what actually reaches wol.
+func TestFindReadingAsksWithoutTheMarks(t *testing.T) {
+	var asked string
+	j := fakeWOLSite(t, &asked)
+	if _, _, err := j.FindReading(context.Background(), "¿Qué tal si sale a predicar los domingos?", "", "2011"); err != nil {
+		t.Fatalf("FindReading: %v", err)
+	}
+	if strings.ContainsAny(asked, "?¿!¡") {
+		t.Fatalf("wol was asked %q: those marks return no results at all", asked)
 	}
 }
