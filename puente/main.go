@@ -48,6 +48,10 @@ type chatMessage struct {
 type inbound struct {
 	Model    string        `json:"model"`
 	Messages []chatMessage `json:"messages"`
+	// history is the question this turn answers, when one was waiting. It is
+	// unexported on purpose: agentd sends no history, and a caller must not
+	// be able to inject a conversation over HTTP.
+	history []chatMessage
 }
 
 type server struct {
@@ -56,6 +60,12 @@ type server struct {
 	api      API
 	client   *http.Client
 	tail     *tailSpeaker // speaks what does not fit agentd's reply buffer
+	// pending holds the question the last voice turn ended with, so the
+	// answer that follows reaches the model with it. nil disables it.
+	pending *pendingQuestion
+	// follow reopens the microphone once the reply has been spoken. nil
+	// leaves the microphone alone.
+	follow *followUpListener
 }
 
 func main() {
@@ -73,6 +83,8 @@ func main() {
 	keyFile := flag.String("key-file", "/data/libreecho/secrets/openai-codex.json", "JSON file holding the NVIDIA api_key")
 	localTTS := flag.String("local-tts", "/run/libreecho/tts-local.sock", "fallback local ttsd socket")
 	agentSock := flag.String("agent-sock", "/run/libreecho/agent.sock", "agentd socket, polled to lower the music while it listens")
+	wakeSock := flag.String("wake-sock", "/run/libreecho/wakeword.sock", "wake daemon socket, asked to listen again after the bridge asks a question; empty turns follow-up listening off")
+	followWindow := flag.Duration("follow-window", 30*time.Second, "how long an answer still belongs to the question the bridge asked")
 	mixerStatus := flag.String("mixer-status", "/run/libreecho-audio/status.json", "audiod state file, read to know when the assistant has finished speaking")
 	mainTTS := flag.String("main-tts", "/run/libreecho/tts.sock", "main ttsd socket, used to speak the part of a long reply that agentd drops")
 	tz := flag.String("tz", "America/Chicago", "time zone for dates (daily text)")
@@ -170,6 +182,29 @@ func main() {
 	}
 	svc.Reader = &Reader{Voice: voice, Poll: 200 * time.Millisecond, Idle: 2500 * time.Millisecond,
 		StartWait: 15 * time.Second, Pause: 700 * time.Millisecond}
+	// Ask the microphone to open again after the bridge asks something.
+	// agentd never does it for an openai-compatible provider, and a question
+	// nobody can answer is worse than no question at all.
+	if *wakeSock != "" {
+		s.pending = &pendingQuestion{Window: *followWindow}
+		s.follow = &followUpListener{
+			// The mixer is the only thing that sees agentd's speech, and the
+			// bridge's own tail speaks after it: both must be quiet.
+			Speaking: func() (bool, error) {
+				on, err := voice.Speaking()
+				if err != nil {
+					return false, err
+				}
+				return on || s.tail.Speaking(), nil
+			},
+			Ask:       func() error { return askToListen(*wakeSock) },
+			Poll:      200 * time.Millisecond,
+			StartWait: 4 * time.Second,
+			// Longer than the tail's own idle (2.5 s) so the gap before it
+			// speaks the rest of a long reply is never taken for the end.
+			Idle: 3 * time.Second,
+		}
+	}
 	// Watch agentd's voice turns: hold the bridge's playback while it
 	// listens or answers, and cut the bridge's own speech (long reply tail,
 	// reading) the moment it starts listening.
@@ -258,6 +293,13 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 	token, reading := svc.Reader.Interrupt() // and a reading in progress
 	turnReading = reading
 	defer func() { turnReading = false }()
+	// A new turn settles the last question either way: it answers it or it
+	// moves on, and a question nobody answered must not reach a later turn.
+	if s.pending != nil {
+		if asked, question, ok := s.pending.take(); ok {
+			in.history = []chatMessage{{Role: "user", Content: asked}, {Role: "assistant", Content: question}}
+		}
+	}
 	start := time.Now()
 	reply := s.answer(r.Context(), in, r.Header.Get("Authorization"))
 	if verbose {
@@ -271,6 +313,16 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	writeSSE(w, head)
 	s.tail.Start(rest)
+	// The bridge just asked something out loud: listen for the answer, once
+	// the speaker has finished saying it.
+	if s.pending != nil && s.follow != nil && isQuestion(reply) {
+		s.pending.remember(stripWake(strings.TrimSpace(lastUser(in.Messages))), reply)
+		go func() {
+			if err := s.follow.run(context.Background()); err != nil {
+				logf("follow-up: %v", err)
+			}
+		}()
+	}
 	// After a quick question or a false wake word, go back to the reading,
 	// as speakers do with music. Not after a stop word, or when the turn
 	// started music or touched the reading itself.
@@ -334,7 +386,8 @@ func (s *server) answer(ctx context.Context, in inbound, auth string) string {
 	if s.model != "" {
 		model = s.model
 	}
-	msgs := []chatMessage{{Role: "system", Content: sys}, {Role: "user", Content: user}}
+	msgs := append([]chatMessage{{Role: "system", Content: sys}}, in.history...)
+	msgs = append(msgs, chatMessage{Role: "user", Content: user})
 	resp, err := s.complete(ctx, model, msgs, auth)
 	if err != nil {
 		logf("upstream error: %v", err)

@@ -1,0 +1,168 @@
+package main
+
+// Listening again after a question.
+//
+// A spoken question is useless if the microphone stays shut, and that is what
+// happens here: agentd carries the whole follow-up mechanism, but nothing
+// asks for it when the provider is an openai-compatible endpoint (this
+// bridge), because agentd only reads delta, content and finish_reason from
+// the reply. The action button takes the other road, and so does this file:
+// it asks the wake daemon to listen as if the wake word had been heard.
+//
+// Timing is the whole problem. The bridge answers over SSE and agentd speaks
+// afterwards, in ttsd child processes, so the only thing that can see the
+// speech is the audio mixer. Open the microphone too early and the device
+// hears its own question.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// askToListen asks the wake daemon to start listening, the same call the
+// action button makes ("buttond: action button started listening").
+func askToListen(sock string) error {
+	if sock == "" {
+		return errors.New("wakeword: no socket")
+	}
+	id := atomic.AddInt64(&localReqID, 2) & 0x3fffffff
+	resp, err := (&LocalTTS{Socket: sock}).call(map[string]any{"v": 1, "id": id, "cmd": "listen"})
+	if err != nil {
+		return fmt.Errorf("wakeword listen: %w", err)
+	}
+	// waked answers {"listening":true}. Anything else is not a failure we can
+	// act on, so take the envelope's own verdict and only log the body.
+	if data, ok := resp["data"].(map[string]any); ok {
+		if listening, seen := data["listening"].(bool); seen && !listening {
+			return fmt.Errorf("wakeword listen: refused (%v)", data)
+		}
+	}
+	return nil
+}
+
+// followUpListener waits for a reply to be spoken and then opens the
+// microphone for the answer.
+type followUpListener struct {
+	Speaking  func() (bool, error) // the audio mixer, not ttsd's own flag
+	Ask       func() error         // askToListen, bound to the wake socket
+	Poll      time.Duration
+	StartWait time.Duration // how long to wait for the speech to begin
+	Idle      time.Duration // silence long enough to mean the reply ended
+}
+
+// run blocks until the speaker is quiet and then asks for the microphone.
+func (f *followUpListener) run(ctx context.Context) error {
+	if err := f.waitQuiet(ctx); err != nil {
+		return err
+	}
+	return f.Ask()
+}
+
+func (f *followUpListener) waitQuiet(ctx context.Context) error {
+	// Wait for the speech to begin. A short question can be spoken and
+	// finished before the first look, so never hearing it is not a reason to
+	// swallow the follow-up: the question was already asked.
+	began := false
+	deadline := time.Now().Add(f.StartWait)
+	for time.Now().Before(deadline) {
+		if on, err := f.Speaking(); err == nil && on {
+			began = true
+			break
+		}
+		if err := f.sleep(ctx); err != nil {
+			return err
+		}
+	}
+	if !began {
+		return nil
+	}
+	// Then wait for a silence long enough to be the end. agentd leaves about
+	// a second between sentences, so a single quiet look proves nothing.
+	var quiet time.Duration
+	for quiet < f.Idle {
+		if err := f.sleep(ctx); err != nil {
+			return err
+		}
+		if on, err := f.Speaking(); err == nil && on {
+			quiet = 0
+			continue
+		}
+		quiet += f.Poll
+	}
+	return nil
+}
+
+func (f *followUpListener) sleep(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(f.Poll):
+		return nil
+	}
+}
+
+// isQuestion reports whether a spoken reply is waiting for an answer.
+//
+// It looks for a question mark anywhere, not at the end: Spanish opens the
+// question, and the bridge's own clarifications put the rest of the sentence
+// after it ("¿En cuál TV? Tengo configurado la sala y niños."). The cost of
+// being wrong is one microphone window nobody uses, so a reply that merely
+// mentions a question counts too.
+func isQuestion(reply string) bool {
+	return strings.ContainsAny(reply, "?¿")
+}
+
+// pendingQuestion remembers the turn that ended in a question.
+//
+// agentd sends one turn with no history, and the bridge builds the
+// conversation from the system prompt and that turn alone, so the answer to a
+// question would arrive with nothing to attach it to. Keeping the pair for a
+// short while is what turns "el de los niños" back into an answer.
+type pendingQuestion struct {
+	mu     sync.Mutex
+	asked  string // what the owner said
+	reply  string // the question the bridge answered with
+	at     time.Time
+	Window time.Duration      // how long an answer still belongs to it
+	Now    func() time.Time   // tests only
+}
+
+func (p *pendingQuestion) now() time.Time {
+	if p.Now != nil {
+		return p.Now()
+	}
+	return time.Now()
+}
+
+func (p *pendingQuestion) remember(asked, reply string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.asked, p.reply, p.at = asked, reply, p.now()
+}
+
+// take returns the pending pair and forgets it. A pair older than the window
+// is gone: the owner walked away and came back with something else.
+func (p *pendingQuestion) take() (string, string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.reply == "" {
+		return "", "", false
+	}
+	asked, reply, at := p.asked, p.reply, p.at
+	p.asked, p.reply = "", ""
+	if p.now().Sub(at) > p.Window {
+		return "", "", false
+	}
+	return asked, reply, true
+}
+
+func (p *pendingQuestion) clear() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.asked, p.reply = "", ""
+}
