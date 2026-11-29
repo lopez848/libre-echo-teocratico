@@ -111,8 +111,19 @@ T12 [S9] enrutar tv_control por transporte y cargar `"transport"` del JSON;
     nuevos son opcionales y ausentes significan el comportamiento de antes.
 T13 [S8] emparejar el Chromecast real y desplegar en el Echo — necesita al
     dueno frente a la pantalla para leer el codigo de 6 digitos.
-    [ ] pendiente. Todo lo demas esta listo; el mando queda asi:
-    `puente -tv-pair 192.168.1.233 -tv-pair-code <archivo> -tv-keys <dir>`.
+    [x] hecho (2026-11-28). Emparejado con el mando
+    `puente -tv-pair 192.168.1.233 -tv-pair-code <archivo> -tv-keys <dir>`:
+    el dueno leyo `46888c` de la pantalla y la credencial quedo guardada.
+    Prueba en vivo contra el aparato real (`puente/atvlive_test.go`, se salta
+    sin `ATV_LIVE_HOST`): el Chromecast se identifica `model="Chromecast"` con
+    `features=1001100011` (ping, tecla, encendido, volumen y enlace de app,
+    exactamente lo que el cliente pide), obedecio `KEYCODE_HOME`, abrio
+    `https://www.youtube.com` y siguio vivo pasado un latido. Desplegado en el
+    Echo: credenciales en `/data/libreecho/local/atv-*.pem` modo 600, binario
+    ARM nuevo (respaldo `puente.bak-2026-11-28`) y el Chromecast en
+    `puente-tvs.json` como `{"name":"ninos","host":"192.168.1.233",
+    "transport":"remote"}` (respaldo `puente-tvs.json.bak-2026-11-28`);
+    `service.puente=running` tras el reinicio.
     Falta tambien verificar los enlaces de las apps que no son YouTube ni
     Netflix contra un aparato real antes de ponerlos en `links`.
 
@@ -305,3 +316,19 @@ L9 2026-11-28: revision de riesgo de T10-T12 con Gentle Shell (deepseek-v4-flash
     Pendiente de hardware (T13): un servidor falso le da la razon a lo que el
     cliente supone, asi que ninguna prueba contra el falso puede descubrir una
     discrepancia con el protocolo real. Eso solo lo prueba el Chromecast.
+
+L10 2026-11-28. El dueno volvio y pidio emparejar el Chromecast. Lo que el
+    aparato real enseno y ninguna prueba falsa podia: el protocolo esta bien
+    leido. El emparejamiento en 6467 cerro al primer intento con el codigo de
+    la pantalla, y la sesion en 6466 anuncio su propio juego de capacidades,
+    `1001100011`, que coincide con lo que el cliente pide; el Chromecast
+    obedecio una tecla y un enlace de app.
+    Dos decisiones del dueno quedaron en el config. El nombre hablado es
+    `ninos` y no `cuarto ninos`: `pickHost` empareja por substring en las dos
+    direcciones, asi que `cuarto ninos` solo respondia a esa frase exacta,
+    mientras `ninos` responde tambien a "el cuarto de los ninos".
+    Consecuencia inevitable de tener dos TV: `pickHost` ya no tiene el atajo
+    de un solo aparato, asi que "prende YouTube en el TV" sin nombre ahora
+    pregunta cual de los dos.
+    Queda pendiente la prueba de voz de punta a punta en el TV de los ninos y
+    el Fire TV (T7), que sigue ausente de la red.
