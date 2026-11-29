@@ -78,16 +78,43 @@ T8 [S2,S6] Firma ADB al contrato real de adbd (SHA-1 prehasheado) — inline.
 
 T10 [S8] protobuf minimo + certificado de cliente + emparejamiento (6467)
     en puente/atv.go — inline, pruebas con un servidor de emparejamiento falso.
-    [ ] pendiente.
+    [x] Hecho, commit b750196. RED: los 5 tests sin compilar (undefined:
+    atvRecv, atvSend, atvOuter...). GREEN: TestATVPairingSucceeds,
+    RefusesCodeWithWrongCheckDigit, RejectsMalformedCode, ReportsDeviceError,
+    CertificateIsCreatedOnceAndKeptPrivate. Reusa el codificador protobuf que
+    riva.go ya tenia (pbVarint/pbString/pbInt) y solo agrega pbBytes y un
+    lector; audioField de riva.go se dejo intacto porque no tiene pruebas.
+    Risk: item 2 (crea y guarda una llave privada que da control del TV).
 T11 [S8] sesion de mandos (6466): configure, set_active, start, ping/pong,
     teclas, volumen y abrir app por enlace — inline, pruebas con servidor falso.
-    [ ] pendiente.
+    [x] Hecho, commit c0a2c27. RED: 9 tests sin compilar. GREEN: handshake,
+    responde el ping solo, manda tecla con direccion, rechaza tecla sin numero,
+    abre por enlace, respeta las features que el aparato no tiene, falla
+    despues de que el aparato cuelga, no se cuelga si nunca abre la sesion, y
+    atvKeyCodes cubre toda tecla hablada de tvKeys. go test -race limpio.
+    Risk: item 4 (una goroutine lee mientras los mandos escriben).
 T12 [S9] enrutar tv_control por transporte y cargar `"transport"` del JSON;
     arreglar el voseo de `tvHelp` (regla del dueno: nunca voseo) — inline.
-    [ ] pendiente.
+    [x] Hecho, commit cc4754e. RED: 11 tests sin compilar. GREEN: carga del
+    transporte (sin transporte = ADB), tecla, volumen repetido, abrir por
+    enlace, avisa cuando no tiene el enlace, dice que no puede cerrar apps,
+    inalcanzable, reusa la sesion (3 mandos = 1 sesion), la rehace cuando el TV
+    la suelta, el enlace del config gana, y ninguna respuesta usa voseo.
+    `tvHelp` resulto ser codigo muerto (ninguna llamada en todo el paquete) y
+    ademas tenia voseo: se borro, y la prueba de voseo vigila lo que el puente
+    si dice. Se agrego `-tv-pair` y `-tv-pair-code` para emparejar y salir.
+    Diferencial: tv_test.go y adb_test.go no se tocaron y pasan igual; el
+    camino ADB solo cambia por una rama que exige transport=remote, que ningun
+    archivo de configuracion existente trae. Suite completa verde, vet limpio,
+    compila para ARM (13.3 MB).
+    Risk: item 3 (formato del archivo de configuracion), mitigado: los campos
+    nuevos son opcionales y ausentes significan el comportamiento de antes.
 T13 [S8] emparejar el Chromecast real y desplegar en el Echo — necesita al
     dueno frente a la pantalla para leer el codigo de 6 digitos.
-    [ ] pendiente.
+    [ ] pendiente. Todo lo demas esta listo; el mando queda asi:
+    `puente -tv-pair 192.168.1.233 -tv-pair-code <archivo> -tv-keys <dir>`.
+    Falta tambien verificar los enlaces de las apps que no son YouTube ni
+    Netflix contra un aparato real antes de ponerlos en `links`.
 
 ## Log
 
