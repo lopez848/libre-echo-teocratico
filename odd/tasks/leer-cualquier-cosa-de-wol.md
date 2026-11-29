@@ -141,6 +141,21 @@ S15 La pregunta nombra los dos y la respuesta elige (del sitio en vivo,
    Reino") o por orden ("el primero", "el segundo"). Una respuesta que calza
    con los dos, o con ninguno, pasa al modelo con la conversacion detras.
 
+S16 Usar los operadores que wol documenta (investigacion en la red pedida por
+   el dueno, 2026-11-29). El propio campo de busqueda de wol los lista:
+   "* = uno o mas caracteres; ? = un caracter; \" \" = frase exacta;
+   & = y; | = o; ! = no; () = agrupa combinaciones de palabras". Medido
+   contra el sitio real:
+     "tras la huella de los incas"  -> 0 resultados
+     "huella* & incas*"             -> 2 resultados, uno es el articulo
+     "predicar* & domingo*"         -> 40 resultados, el articulo primero
+   El comodin resuelve el problema de la palabra entera dentro de la busqueda
+   normal, asi que el articulo de los incas ya se LEE en vez de ofrecerse.
+   Rechazado con medicion: el operador "|" trae el Anuario y Exodo (documentos
+   largos que repiten una palabra) y no trae el articulo; y poner comodin a
+   todas las palabras pierde el articulo
+   ("que* & tal* & sale* & predicar* & domingo*", 3 resultados, ninguno es).
+
 S4 Decir lo que encontro. Antes de leer, el parlante dice en una frase que
    publicacion abrio. Si no encuentra nada, lo dice y no inventa. Las
    publicaciones y los años salen de lo que devuelve wol, nunca de la
@@ -179,6 +194,16 @@ T4 [S1] desplegar y leer el articulo del pedido — ruta inline.
     "buses":{"announcement":true}}`, y en el log
     `follow-up: not armed, the bridge is reading or playing something`, que es
     el arreglo de S7 evitando el corte.
+T16 [S16] ultimo escalon con el comodin de wol — ruta inline.
+    [x] hecho (2026-11-29). `wolWildcardSearch` y `wolWildcardMinWord` en
+    `wolfind.go`; el escalon de "soltar la primera palabra" bajo de dos veces
+    a una, para que la escalera siga en 5 pasos como maximo. RED:
+    `TestLadderEndsWithTheWildcardSearch`.
+    GREEN en vivo: `wol search step 3: "huella* & incas*", 2 results,
+    1 candidates` y el articulo 101989085 se lee con sus 32 parrafos, sin
+    pregunta. La prueba en vivo de los incas paso de "lo ofrece" a "lo lee"
+    (`TestWOLLiveReadsTheIncasArticle`).
+
 T15 [S15] nombrar los dos y resolver la eleccion — ruta inline.
     [x] hecho (2026-11-29). `offeredRead` guarda hasta dos (`rememberMany`,
     `offerChoices`), mas `chooseSay`, `nameOf`, `offerWords`, `yearSaid` y
@@ -425,3 +450,15 @@ L13 2026-11-29. Al comprobar S14 en el sitio real aparecio un problema que el
    ahora nombra los dos (S15/T15). Desplegado con el mezclador en
    `"state":"idle"` y `service.puente=running`; `go test -race ./...` en
    verde (23,6 s) y `go vet` limpio.
+
+L14 2026-11-29. "antes de seguir investiga en la red el problema q tenemos
+   puede q esta la solucioin" (dueno, verbatim). La respuesta no estaba en
+   ningun proyecto de terceros sino en la propia pagina de wol: el atributo
+   `title` del campo de busqueda lista sus operadores. Medidos uno por uno
+   contra el sitio real antes de usarlos (ver S16): el comodin sirve, el "o"
+   no. De paso quedo documentado que jw.org tiene su propia API de busqueda
+   (`https://b.jw-cdn.org/apis/search/results/S/all?q=...`, con un token
+   anonimo de `https://b.jw-cdn.org/tokens/jworg.jwt`, confirmada con un 401
+   "Token validation error" al pedirla sin cabecera). No se probo: mandar la
+   cabecera `Authorization` quedo bloqueado por el clasificador de permisos y
+   el dueno tiene que decidir si se prueba.

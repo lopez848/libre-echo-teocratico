@@ -465,7 +465,7 @@ func TestShorterSearchesStillFindNothingWhenTheArticleIsNotThere(t *testing.T) {
 	if _, _, err := j.FindReading(context.Background(), "cómo criar gallinas ponedoras felices", "", ""); err == nil {
 		t.Fatal("found something for a title that is not there")
 	}
-	if len(queries) > 4 {
+	if len(queries) > 5 {
 		t.Fatalf("asked wol %d times (%q): every step is a request", len(queries), queries)
 	}
 }
@@ -627,24 +627,28 @@ func TestReadFromJWOffersTheLooseMatchInsteadOfReadingIt(t *testing.T) {
 }
 
 // The owner's second ask, against the live site: he says "tras la huella de
-// los incas" and the article is "Tras las huellas de los incas".
-func TestWOLLiveOffersTheIncasArticle(t *testing.T) {
+// los incas" and the article is "Tras las huellas de los incas". It used to
+// cost him a question, because wol matches whole words and his words return
+// nothing. With the wildcard wol documents, the search itself finds it:
+// "huella* & incas*" returns two documents, one of them the article, so there
+// is nothing left to ask.
+func TestWOLLiveReadsTheIncasArticle(t *testing.T) {
 	if os.Getenv("WOL_LIVE") == "" {
 		t.Skip("live site not asked for: set WOL_LIVE=1")
 	}
 	j := &JW{HTTP: &http.Client{Timeout: 20 * time.Second}, WOLBase: "https://wol.jw.org"}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if _, _, err := j.FindReading(ctx, "tras la huella de los incas", "Despertad", "1989"); err == nil {
-		t.Error("the exact search should still find nothing: wol matches whole words")
-	}
-	near, err := j.FindLoose(ctx, "tras la huella de los incas", "Despertad", "1989")
+	r, hit, err := j.FindReading(ctx, "tras la huella de los incas", "Despertad", "1989")
 	if err != nil {
-		t.Fatalf("FindLoose on the live site: %v", err)
+		t.Fatalf("FindReading on the live site: %v", err)
 	}
-	t.Logf("offering doc=%d %q (%s)", near[0].Doc, near[0].Title, near[0].Ref)
-	if near[0].Doc != 101989085 {
-		t.Errorf("offered %d (%q), want 101989085 Tras las huellas de los incas", near[0].Doc, near[0].Title)
+	t.Logf("read doc=%d %q (%s) pieces=%d", hit.Doc, hit.Title, hit.Ref, len(r.Pieces))
+	if hit.Doc != 101989085 {
+		t.Errorf("read %d (%q), want 101989085 Tras las huellas de los incas", hit.Doc, hit.Title)
+	}
+	if len(r.Pieces) == 0 {
+		t.Error("the article came back empty")
 	}
 }
 
@@ -839,7 +843,7 @@ func TestSearchLadderEndsWithTheWordsThatAreTheTitle(t *testing.T) {
 		seen[q] = true
 	}
 	if len(got) > 5 {
-		t.Errorf("ladder %q has %d steps: each one is a request to wol", got, len(got))
+		t.Errorf("ladder %q has %d steps: each one is a request to wol while he waits", got, len(got))
 	}
 }
 
@@ -961,5 +965,46 @@ func TestPickingOneOfTwoReadsItRightAway(t *testing.T) {
 	}
 	if !strings.Contains(got, "predicar los domingos") {
 		t.Errorf("answer %q read the wrong one", got)
+	}
+}
+
+// wol documents its own search operators in the search field itself: "* = uno
+// o más caracteres; ? = un carácter; \" \" = frase exacta; & = y; | = o; ! =
+// no; () = agrupa combinaciones de palabras".
+//
+// Measured against the live site (2026-11-29), the wildcard is what fixes the
+// whole-word problem that cost a whole extra round trip:
+//
+//	"tras la huella de los incas"  -> 0 results
+//	"huella* & incas*"             -> 2 results, one of them the article
+//	"predicar* & domingo*"         -> 40 results, the article first
+//
+// The OR operator was measured too and rejected: "ideas | superar | soledad |
+// hacer | buenos | amigos" returns the Anuario and Éxodo, long documents that
+// repeat any one word, and not the article at all.
+func TestLadderEndsWithTheWildcardSearch(t *testing.T) {
+	got := wolSearchLadder("tras la huella de los incas")
+	var wild string
+	for _, q := range got {
+		if strings.Contains(q, "*") {
+			wild = q
+		}
+	}
+	if wild == "" {
+		t.Fatalf("ladder %q never tries the wildcard wol documents", got)
+	}
+	if !strings.Contains(wild, "huella*") || !strings.Contains(wild, "incas*") {
+		t.Errorf("wildcard step %q must hold his two longest words", wild)
+	}
+	if !strings.Contains(wild, "&") {
+		t.Errorf("wildcard step %q must require both words: the OR operator brings back the Anuario", wild)
+	}
+	// A short word with a wildcard matches half the library ("tal*"), and
+	// wildcarding every word loses the article: measured 0 hits for
+	// "que* & tal* & sale* & predicar* & domingo*".
+	for _, q := range wolSearchLadder("¿qué tal si sale a predicar los domingos?") {
+		if strings.Contains(q, "tal*") {
+			t.Errorf("step %q wildcards a word too short to narrow anything", q)
+		}
 	}
 }

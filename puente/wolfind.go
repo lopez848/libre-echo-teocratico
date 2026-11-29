@@ -330,8 +330,11 @@ func wolSearchLadder(query string) []string {
 	}
 	words := strings.Fields(query)
 	add(words)
-	for i := 1; i <= 2 && len(words)-i > 3; i++ {
-		add(words[i:])
+	// One word dropped, for the recognizer that glues the first one
+	// ("quetal si sale..."). A second drop was never what found an article,
+	// and every step costs a request while he waits.
+	if len(words) > 4 {
+		add(words[1:])
 	}
 	tail := wolTailWords(query)
 	for _, n := range []int{3, 2} {
@@ -339,7 +342,52 @@ func wolSearchLadder(query string) []string {
 			add(tail[len(tail)-n:])
 		}
 	}
+	if wild := wolWildcardSearch(tail); wild != "" {
+		out = append(out, wild)
+	}
 	return out
+}
+
+// wolWildcardMinWord is how long a word has to be before a wildcard on it
+// narrows anything. "tal*" matches half the library; "huella*" matches the
+// article.
+const wolWildcardMinWord = 5
+
+// wolWildcardSearch asks for his two longest words with the wildcard wol
+// documents in its own search field ("* = uno o más caracteres").
+//
+// This is what the whole-word problem needed. Measured on the live site
+// (2026-11-29): "tras la huella de los incas" returns nothing, because the
+// article says "las huellas", while "huella* & incas*" returns two documents
+// and one of them is the article. The AND is deliberate: the OR operator
+// brings back the Anuario and Éxodo, long documents that repeat any one of
+// his words, and not the article at all. Wildcarding every word was measured
+// too and loses the article ("que* & tal* & sale* & predicar* & domingo*",
+// 3 results, none of them it).
+func wolWildcardSearch(tail []string) string {
+	var long []string
+	for _, w := range tail {
+		if len([]rune(w)) >= wolWildcardMinWord {
+			long = append(long, w)
+		}
+	}
+	if len(long) < 2 {
+		return ""
+	}
+	sort.SliceStable(long, func(i, j int) bool {
+		return len([]rune(long[i])) > len([]rune(long[j]))
+	})
+	pick := long[:2]
+	// Back into the order he said them: a search reads better in the log.
+	var words []string
+	for _, w := range tail {
+		for _, p := range pick {
+			if p == w {
+				words = append(words, w+"*")
+			}
+		}
+	}
+	return strings.Join(words, " & ")
 }
 
 // FindReading searches wol for what the owner asked for and brings back the
