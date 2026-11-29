@@ -32,6 +32,7 @@ type fakeATV struct {
 
 	badStatus  bool // answer the first message with status 400
 	wrongDigit bool // show a code whose check digit does not match
+	replay     bool // answer every message with the same step, forever
 }
 
 func newFakeATV(t *testing.T) *fakeATV {
@@ -102,6 +103,9 @@ func (f *fakeATV) handle(c *tls.Conn) {
 func (f *fakeATV) answer(msg []byte, client *x509.Certificate) (reply []byte, done bool) {
 	if f.badStatus {
 		return atvOuter(400, nil), true
+	}
+	if f.replay {
+		return atvOuter(200, pbBytes(11, pbString(1, "FakeATV"))), false
 	}
 	switch {
 	case pbHas(msg, 10): // pairing_request
@@ -306,5 +310,39 @@ func TestATVCertificateIsCreatedOnceAndKeptPrivate(t *testing.T) {
 	}
 	if leaf.Subject.CommonName != "LibreEcho" {
 		t.Fatalf("common name %q: the device shows this name while pairing", leaf.Subject.CommonName)
+	}
+}
+
+// Half a credential is not a credential. Overwriting the surviving half
+// would throw away a pairing the TV still remembers, and the only cure is
+// pairing again in front of the screen, so this has to be loud.
+func TestATVCertificateRefusesToRegenerateOverHalfOfOne(t *testing.T) {
+	for _, keep := range []string{"atv-cert.pem", "atv-key.pem"} {
+		dir := t.TempDir()
+		if _, err := atvLoadCert(dir, "LibreEcho"); err != nil {
+			t.Fatalf("first: %v", err)
+		}
+		gone := "atv-key.pem"
+		if keep == "atv-key.pem" {
+			gone = "atv-cert.pem"
+		}
+		before, err := os.ReadFile(filepath.Join(dir, keep))
+		if err != nil {
+			t.Fatalf("read %s: %v", keep, err)
+		}
+		if err := os.Remove(filepath.Join(dir, gone)); err != nil {
+			t.Fatalf("remove: %v", err)
+		}
+
+		if _, err := atvLoadCert(dir, "LibreEcho"); err == nil {
+			t.Fatalf("with only %s present, loading silently made a new keypair", keep)
+		}
+		after, err := os.ReadFile(filepath.Join(dir, keep))
+		if err != nil {
+			t.Fatalf("reread %s: %v", keep, err)
+		}
+		if string(before) != string(after) {
+			t.Fatalf("%s was overwritten; the pairing stored on the TV is gone", keep)
+		}
 	}
 }

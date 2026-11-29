@@ -25,6 +25,7 @@ type fakeATVSession struct {
 	features   uint64       // what this device claims to support
 	skipStart  bool         // never say the session is ready
 	dropOnPing bool         // hang up instead of being answered
+	noPing     bool         // go silent after the handshake, like a TV off Wi-Fi
 }
 
 func newFakeATVSession(t *testing.T) *fakeATVSession {
@@ -95,6 +96,9 @@ func (f *fakeATVSession) handle(c *tls.Conn) {
 				return
 			}
 			// A real device pings and drops a client that stays quiet.
+			if f.noPing {
+				continue
+			}
 			if err := atvSend(c, pbBytes(8, append(pbInt(1, 77), pbInt(2, 1)...))); err != nil {
 				return
 			}
@@ -279,5 +283,56 @@ func TestATVKeyCodesCoverEverySpokenKey(t *testing.T) {
 		if _, ok := atvKeyCodes[name]; !ok {
 			t.Errorf("%s has no number, so volume would not work", name)
 		}
+	}
+}
+
+// A TV that loses Wi-Fi sends no FIN and no reset: the socket stays open for
+// hours while writes land in the kernel buffer and look like success. The
+// device pings every 5 seconds, so silence is the only way to notice, and a
+// session that goes quiet must die instead of answering "Listo." forever.
+func TestATVSessionDiesWhenTheTVGoesSilent(t *testing.T) {
+	dev := newFakeATVSession(t)
+	dev.noPing = true
+	old := atvSilence
+	atvSilence = 500 * time.Millisecond
+	t.Cleanup(func() { atvSilence = old })
+
+	s := dialFakeSession(t, dev)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if !s.alive() {
+			if err := s.sendKey("KEYCODE_HOME"); err == nil {
+				t.Fatal("a dead session still accepted a command")
+			}
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("the session stayed alive after the TV went silent")
+}
+
+// A device that keeps replaying the same handshake step must not keep the
+// pairing process running forever: -tv-pair promises to pair and exit.
+func TestATVPairingStopsWhenTheContextEnds(t *testing.T) {
+	dev := newFakeATV(t)
+	dev.replay = true
+	cert, err := atvLoadCert(t.TempDir(), "LibreEcho")
+	if err != nil {
+		t.Fatalf("cert: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := atvStartPairing(ctx, dev.addr(), cert, "LibreEcho")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("pairing returned success against a device that only replays")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("pairing never gave up on a device that only replays")
 	}
 }

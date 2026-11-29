@@ -42,6 +42,17 @@ const (
 // accepted and does nothing, which is the worst possible outcome.
 const atvDirectionShort = 3
 
+// atvSilence is how long a session tolerates hearing nothing.
+//
+// A TV that loses Wi-Fi sends no reset: the socket stays open for hours and
+// writes keep landing in the kernel buffer, so every command would be
+// answered "Listo." while nothing happens on the TV. The device pings every
+// 5 seconds when idle, so silence is the only sign it is gone; the reference
+// client gives up after 16 seconds, three missed pings, which is also when
+// the device itself drops a client that stops answering. A var, because the
+// tests shorten it.
+var atvSilence = 16 * time.Second
+
 // atvKeyCodes maps Android key names to the numbers this protocol uses. ADB
 // takes the names, so tvKeys keeps the Spanish names in one place and this
 // map only translates the result.
@@ -126,6 +137,7 @@ func atvConnect(ctx context.Context, host string, cert tls.Certificate) (*atvSes
 func (s *atvSession) listen() {
 	defer s.stop(nil)
 	for {
+		_ = s.conn.SetReadDeadline(time.Now().Add(atvSilence))
 		msg, err := atvRecv(s.r)
 		if err != nil {
 			s.stop(err)

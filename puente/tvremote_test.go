@@ -313,3 +313,47 @@ func TestATVWaitForCodeIgnoresAnIncompleteFile(t *testing.T) {
 		t.Fatalf("code = %q", got)
 	}
 }
+
+// A code left behind by an earlier attempt is not an answer: the TV shows a
+// new code every session, so the old one can only fail, and failing on a
+// code the owner never typed is impossible to understand.
+func TestATVWaitForCodeIgnoresACodeWrittenBeforeItStarted(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "code")
+	if err := os.WriteFile(path, []byte("a1b2c3"), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if got, err := atvWaitForCode(path, 600*time.Millisecond); err == nil {
+		t.Fatalf("it took the stale code %q", got)
+	}
+}
+
+func TestATVWaitForCodeTakesTheCodeWrittenAfterItStarted(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "code")
+	if err := os.WriteFile(path, []byte("999999"), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		_ = os.WriteFile(path, []byte("a1b2c3"), 0o600)
+	}()
+	got, err := atvWaitForCode(path, 5*time.Second)
+	if err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	if got != "a1b2c3" {
+		t.Fatalf("code = %q", got)
+	}
+}
+
+// The message has to name a flag that exists, or following it wastes the
+// owner's time at the one moment they are standing in front of the TV.
+func TestTVPairErrorNamesTheRealFlag(t *testing.T) {
+	err := runTVPair("192.168.1.233", "", "")
+	if err == nil {
+		t.Fatal("pairing with no key directory should fail")
+	}
+	if !strings.Contains(err.Error(), "-tv-keys") {
+		t.Fatalf("error %q does not name the -tv-keys flag", err)
+	}
+}

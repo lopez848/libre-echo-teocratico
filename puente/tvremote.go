@@ -194,11 +194,17 @@ func spokenRemote(err error, name string) string {
 // is driven over ADB instead of a terminal: whoever reads the screen writes
 // the six characters there and this returns them.
 func atvWaitForCode(path string, timeout time.Duration) (string, error) {
-	deadline := time.Now().Add(timeout)
+	start := time.Now()
+	deadline := start.Add(timeout)
 	for {
-		if raw, err := os.ReadFile(path); err == nil {
-			if code := strings.TrimSpace(string(raw)); len(code) == atvCodeLength {
-				return code, nil
+		// Only a code written after this call counts. The TV shows a new one
+		// every session, so a code an earlier attempt left behind can only
+		// fail, and failing on a code nobody typed is impossible to explain.
+		if info, err := os.Stat(path); err == nil && info.ModTime().After(start) {
+			if raw, err := os.ReadFile(path); err == nil {
+				if code := strings.TrimSpace(string(raw)); len(code) == atvCodeLength {
+					return code, nil
+				}
 			}
 		}
 		if time.Now().After(deadline) {
@@ -213,7 +219,7 @@ func atvWaitForCode(path string, timeout time.Duration) (string, error) {
 // who cannot repeat it.
 func runTVPair(host, keyDir, codeFile string) error {
 	if keyDir == "" {
-		return errors.New("falta el directorio de claves (-tv-dir)")
+		return errors.New("falta el directorio de claves (-tv-keys)")
 	}
 	cert, err := atvLoadCert(keyDir, atvClientName)
 	if err != nil {

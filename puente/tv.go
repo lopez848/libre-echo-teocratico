@@ -19,6 +19,10 @@ import (
 // "remote" is the Android TV Remote protocol, for a device like the
 // Chromecast whose firmware refuses ADB: there an app is named by a link,
 // not by a package, which is what Links carries.
+//
+// Host carries a port only to override the transport's own: 5555 for ADB,
+// 6466 for remote. Copying an ADB entry's ":5555" onto a remote TV dials
+// the wrong port, and the failure is only visible in the log line.
 type TV struct {
 	Name      string            `json:"name"`                // spoken name, e.g. "Sala"
 	Host      string            `json:"host"`                // IP address or host:port

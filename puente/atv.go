@@ -220,6 +220,20 @@ func atvLoadCert(dir, name string) (tls.Certificate, error) {
 	if errKey != nil && !errors.Is(errKey, os.ErrNotExist) {
 		return tls.Certificate{}, errKey
 	}
+	// Half a credential is not one, and making a new keypair here would
+	// overwrite the half that survived. The TV remembers the old public key
+	// and would refuse the new one, so this has to be said out loud: the
+	// only cure is deleting both and pairing again in front of the screen.
+	if errCert == nil || errKey == nil {
+		missing, kept := keyFile, certFile
+		if errCert != nil {
+			missing, kept = certFile, keyFile
+		}
+		return tls.Certificate{}, fmt.Errorf(
+			"atv: falta %s pero %s sigue ahí; el emparejamiento guardado en el TV "+
+				"no sirve sin los dos. Borra los dos archivos y vuelve a emparejar",
+			missing, kept)
+	}
 
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -348,6 +362,7 @@ func atvPairingHash(client, server *rsa.PublicKey, nonce []byte) []byte {
 type atvPairing struct {
 	conn      *tls.Conn
 	r         *bufio.Reader
+	ctx       context.Context
 	clientKey *rsa.PublicKey
 	serverKey *rsa.PublicKey
 }
@@ -371,7 +386,8 @@ func atvStartPairing(ctx context.Context, host string, cert tls.Certificate, cli
 		conn.Close()
 		return nil, err
 	}
-	p := &atvPairing{conn: conn, r: bufio.NewReader(conn), clientKey: clientKey, serverKey: serverKey}
+	p := &atvPairing{conn: conn, r: bufio.NewReader(conn), ctx: ctx,
+		clientKey: clientKey, serverKey: serverKey}
 
 	req := pbString(1, atvServiceName)
 	req = append(req, pbString(2, clientName)...)
@@ -381,6 +397,12 @@ func atvStartPairing(ctx context.Context, host string, cert tls.Certificate, cli
 	}
 
 	for {
+		// A device that keeps replaying one step would loop here forever,
+		// and -tv-pair promises to pair and exit.
+		if err := ctx.Err(); err != nil {
+			conn.Close()
+			return nil, err
+		}
 		msg, err := p.recv()
 		if err != nil {
 			conn.Close()
@@ -449,11 +471,22 @@ func (p *atvPairing) finish(code string) error {
 func (p *atvPairing) Close() error { return p.conn.Close() }
 
 func (p *atvPairing) send(msg []byte) error {
-	_ = p.conn.SetWriteDeadline(time.Now().Add(atvStepTimeout))
+	_ = p.conn.SetWriteDeadline(p.stepDeadline())
 	return atvSend(p.conn, msg)
 }
 
 func (p *atvPairing) recv() ([]byte, error) {
-	_ = p.conn.SetReadDeadline(time.Now().Add(atvStepTimeout))
+	_ = p.conn.SetReadDeadline(p.stepDeadline())
 	return atvRecv(p.r)
+}
+
+// stepDeadline bounds one step, never past the caller's own deadline.
+func (p *atvPairing) stepDeadline() time.Time {
+	step := time.Now().Add(atvStepTimeout)
+	if p.ctx != nil {
+		if d, ok := p.ctx.Deadline(); ok && d.Before(step) {
+			return d
+		}
+	}
+	return step
 }
