@@ -450,9 +450,10 @@ func TestFindReadingRetriesWhenTheFirstWordIsGlued(t *testing.T) {
 	}
 }
 
-// A search that answers with results that do not match is not retried: the
-// article is simply not there.
-func TestFindReadingDoesNotRetryWhenResultsSimplyDoNotMatch(t *testing.T) {
+// Asking again with fewer words never loosens what counts as a match: every
+// step is judged against everything he said, so an article that is not there
+// stays not there, and the number of requests stays small.
+func TestShorterSearchesStillFindNothingWhenTheArticleIsNotThere(t *testing.T) {
 	var queries []string
 	search, _ := os.ReadFile("testdata/wol-search-domingos.html")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -464,8 +465,8 @@ func TestFindReadingDoesNotRetryWhenResultsSimplyDoNotMatch(t *testing.T) {
 	if _, _, err := j.FindReading(context.Background(), "cómo criar gallinas ponedoras felices", "", ""); err == nil {
 		t.Fatal("found something for a title that is not there")
 	}
-	if len(queries) != 1 {
-		t.Fatalf("asked wol %d times (%q), want 1", len(queries), queries)
+	if len(queries) > 4 {
+		t.Fatalf("asked wol %d times (%q): every step is a request", len(queries), queries)
 	}
 }
 
@@ -773,7 +774,134 @@ func TestOfferingAnArticleRemembersIt(t *testing.T) {
 	if !ok {
 		t.Fatalf("the bridge offered %q and remembered nothing", got)
 	}
-	if !strings.Contains(got, hit.Title) {
+	if !strings.Contains(got, plainTitle(hit.Title)) {
 		t.Errorf("it offered %q out loud but remembered %q", got, hit.Title)
+	}
+}
+
+// The offer put the article's own title inside the question and came out as
+// "¿Quieres ¿Cómo puedo superar la muerte de alguien?" (device log,
+// 2026-11-29). The same shape broke the cloud voice on "¡Paz y seguridad!":
+// "Invalid text, only punctuation". The title goes in plain and the question
+// goes at the end.
+func TestTheOfferReadsAsOneSentence(t *testing.T) {
+	got := offerSay("No encontré ese nombre exacto. Lo más parecido es", wolHit{
+		Title: "¿Cómo puedo superar la muerte de alguien?",
+		Ref:   "g 4/11 págs. 6-9 - ¡Despertad! 2011",
+	})
+	if strings.Count(got, "¿") != 1 || !strings.HasSuffix(got, "?") {
+		t.Errorf("answer %q must hold exactly one question, at the end", got)
+	}
+	if !strings.Contains(got, "Cómo puedo superar la muerte de alguien") {
+		t.Errorf("answer %q lost the title", got)
+	}
+	if !strings.Contains(got, "¡Despertad! 2011") {
+		t.Errorf("answer %q does not name the publication", got)
+	}
+	quoted := offerSay("Encontré varios con ese nombre. El primero es", wolHit{
+		Title: "“¡Paz y seguridad!”",
+		Ref:   "w10 15/5 págs. 3-4 - La Atalaya 2010",
+	})
+	if strings.ContainsAny(quoted[:len(quoted)-len("¿Quieres que lo lea?")], "¿¡“”") {
+		t.Errorf("answer %q still carries the title's own marks", quoted)
+	}
+	if !strings.Contains(quoted, "Paz y seguridad") {
+		t.Errorf("answer %q lost the title", quoted)
+	}
+}
+
+// wol needs every word of the search to be in the document, so a long phrase
+// comes back empty. The owner read the magazine out loud, "ideas para superar
+// la soledad, hacer buenos amigos", and only the last three words were the
+// article: "Hacer buenos amigos", ¡Despertad! 2026 núm. 1 (live site,
+// 2026-11-29: that phrase returns 0 results, and "hacer buenos amigos"
+// returns 40 with the article among them).
+func TestSearchLadderEndsWithTheWordsThatAreTheTitle(t *testing.T) {
+	got := wolSearchLadder("ideas para superar la soledad, hacer buenos amigos")
+	if len(got) == 0 || got[0] != "ideas para superar la soledad, hacer buenos amigos" {
+		t.Fatalf("ladder %q must start with his own words", got)
+	}
+	var tail bool
+	for _, q := range got {
+		if q == "hacer buenos amigos" {
+			tail = true
+		}
+	}
+	if !tail {
+		t.Errorf("ladder %q never asks for the three words that are the title", got)
+	}
+	// The glued first word is still dropped, and nothing is asked twice.
+	seen := map[string]bool{}
+	for _, q := range got {
+		if seen[q] {
+			t.Errorf("ladder %q asks %q twice", got, q)
+		}
+		seen[q] = true
+	}
+	if len(got) > 5 {
+		t.Errorf("ladder %q has %d steps: each one is a request to wol", got, len(got))
+	}
+}
+
+// A short title needs no ladder at all.
+func TestSearchLadderLeavesShortQueriesAlone(t *testing.T) {
+	if got := wolSearchLadder("el asma"); len(got) != 1 || got[0] != "el asma" {
+		t.Errorf("ladder for a two word query = %q, want just the query", got)
+	}
+}
+
+// Among candidates nothing he named can separate, the one whose title holds
+// more of his words wins: "Hacer buenos amigos" over "Cómo hacer frente a la
+// soledad" for "ideas para superar la soledad, hacer buenos amigos".
+func TestRankPrefersTheTitleThatHoldsMoreOfHisWords(t *testing.T) {
+	hits := []wolHit{
+		{Title: "Cómo hacer frente a la soledad", Doc: 1, Ref: "g80 8/9 - ¡Despertad! 1980"},
+		{Title: "Hacer buenos amigos", Doc: 2, Ref: "g26 núm. 1 págs. 10-12 - ¡Despertad! 2026"},
+	}
+	ranked := rankWOLHits(hits, "ideas para superar la soledad hacer buenos amigos", "", "")
+	if len(ranked) == 0 {
+		t.Fatal("neither title was accepted")
+	}
+	if ranked[0].Doc != 2 {
+		t.Errorf("ranked %q first, want the title that matches three of his words", ranked[0].Title)
+	}
+}
+
+// The whole chain on the live site. His own words reach the article, and
+// since wol really does have two with almost the same name ("Cómo hacer
+// buenos amigos", ¡Despertad! 2016, and "Hacer buenos amigos", ¡Despertad!
+// 2026), the year he named is what decides.
+func TestWOLLiveFindsTheMagazineArticle(t *testing.T) {
+	if os.Getenv("WOL_LIVE") == "" {
+		t.Skip("live site not asked for: set WOL_LIVE=1")
+	}
+	j := &JW{HTTP: &http.Client{Timeout: 20 * time.Second}, WOLBase: "https://wol.jw.org"}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	const said = "ideas para superar la soledad, hacer buenos amigos"
+
+	found, err := j.FindCandidates(ctx, said, "", "")
+	if err != nil {
+		t.Fatalf("FindCandidates on the live site: %v", err)
+	}
+	var there bool
+	for _, h := range found {
+		t.Logf("candidate %q | %s", h.Title, h.Ref)
+		if fold(h.Title) == "hacer buenos amigos" {
+			there = true
+		}
+	}
+	if !there {
+		t.Error("the article he asked for is not among the candidates")
+	}
+
+	// With the magazine and the year he named, it is no longer a guess.
+	_, hit, err := j.FindReading(ctx, said, "Despertad", "2026")
+	if err != nil {
+		t.Fatalf("FindReading with the year he named: %v", err)
+	}
+	t.Logf("read doc=%d %q | %s", hit.Doc, hit.Title, hit.Ref)
+	if !strings.Contains(hit.Ref, "2026") {
+		t.Errorf("picked %q (%s), want the 2026 one", hit.Title, hit.Ref)
 	}
 }

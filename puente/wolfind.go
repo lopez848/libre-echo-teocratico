@@ -148,6 +148,7 @@ func rankWOLHits(hits []wolHit, query, publication, year string) []wolHit {
 	type ranked struct {
 		hit      wolHit
 		decisive int
+		held     int // how many of his words the title holds
 	}
 	var out []ranked
 	for _, hit := range hits {
@@ -157,12 +158,26 @@ func rankWOLHits(hits []wolHit, query, publication, year string) []wolHit {
 		if _, ok := wolTitleScore(hit.Title, queryWords); !ok {
 			continue
 		}
-		out = append(out, ranked{hit, wolDecisive(hit, query, publication, year)})
+		held := 0
+		for _, tw := range wolTitleWords(hit.Title) {
+			if queryWords[tw] {
+				held++
+			}
+		}
+		out = append(out, ranked{hit, wolDecisive(hit, query, publication, year), held})
 	}
-	// Only what he named reorders them. Among equals the order wol returned
-	// is kept: its own relevance is a better signal than any guess of mine,
-	// and a shorter title is not a better answer.
-	sort.SliceStable(out, func(i, j int) bool { return out[i].decisive > out[j].decisive })
+	// What he named comes first, then the title that holds more of his words:
+	// "Hacer buenos amigos" over "Cómo hacer frente a la soledad". Among
+	// equals the order wol returned is kept: its own relevance is a better
+	// signal than any guess of mine, and a shorter title is not a better
+	// answer, which is why the count of words is compared and not what
+	// fraction of the title they are.
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].decisive != out[j].decisive {
+			return out[i].decisive > out[j].decisive
+		}
+		return out[i].held > out[j].held
+	})
 	hitsOut := make([]wolHit, len(out))
 	for i, r := range out {
 		hitsOut[i] = r.hit
@@ -272,6 +287,61 @@ func wolQuery(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
+// wolTailWords keeps his own words, in his own order, without the glue.
+//
+// It keeps the spelling wol indexes (accents included) and only drops the
+// words that carry no subject, so a shorter search is still made of what he
+// said.
+func wolTailWords(query string) []string {
+	var out []string
+	for _, w := range strings.Fields(query) {
+		plain := strings.Trim(w, ".,;:\u2026")
+		if plain == "" || wolTitleStopWords[fold(plain)] {
+			continue
+		}
+		out = append(out, plain)
+	}
+	return out
+}
+
+// wolSearchLadder is what to ask wol, from his exact words down to the
+// shortest phrase still worth a search.
+//
+// wol needs every word to be in the document, so a long phrase returns
+// nothing at all. The owner read a magazine out loud, "ideas para superar la
+// soledad, hacer buenos amigos": the live site returns 0 results for that and
+// 40 for "hacer buenos amigos", which is the article itself (¡Despertad!
+// 2026 núm. 1). The first steps drop the first word, for the recognizer
+// that glues it ("quetal si sale..."), and the last ones keep the end of what
+// he said, where the title usually is.
+func wolSearchLadder(query string) []string {
+	var out []string
+	add := func(words []string) {
+		if len(words) == 0 {
+			return
+		}
+		q := strings.Join(words, " ")
+		for _, old := range out {
+			if old == q {
+				return
+			}
+		}
+		out = append(out, q)
+	}
+	words := strings.Fields(query)
+	add(words)
+	for i := 1; i <= 2 && len(words)-i > 3; i++ {
+		add(words[i:])
+	}
+	tail := wolTailWords(query)
+	for _, n := range []int{3, 2} {
+		if len(tail) > n {
+			add(tail[len(tail)-n:])
+		}
+	}
+	return out
+}
+
 // FindReading searches wol for what the owner asked for and brings back the
 // document itself, ready to be spoken.
 //
@@ -288,29 +358,36 @@ func (j *JW) FindCandidates(ctx context.Context, query, publication, year string
 	// all. When that happens, drop the first word and ask again. Only an
 	// empty answer is retried: results that merely do not match mean the
 	// article is not there, and retrying would risk reading something else.
-	var hits []wolHit
-	words := strings.Fields(query)
-	for attempt := 0; ; attempt++ {
-		page, err := j.get(ctx, j.WOLBase+"/es/wol/s/r4/lp-s?q="+url.QueryEscape(strings.Join(words, " ")))
+	// Every step is judged against everything he said, so a shorter search
+	// can only change which documents wol offers, never what counts as a
+	// match: that is what makes asking again safe.
+	for step, ask := range wolSearchLadder(query) {
+		page, err := j.get(ctx, j.WOLBase+"/es/wol/s/r4/lp-s?q="+url.QueryEscape(ask))
 		if err != nil {
 			return nil, fmt.Errorf("wol search: %w", err)
 		}
-		hits = ParseWOLSearch(string(page))
-		if len(hits) > 0 || attempt >= 2 || len(words) <= 3 {
-			if attempt > 0 {
-				// Say what was actually searched for: the log otherwise shows
-				// only what the owner said, and the retries are invisible.
-				logf("wol search: %q after dropping %d word(s), %d results",
-					strings.Join(words, " "), attempt, len(hits))
-			}
-			break
+		hits := ParseWOLSearch(string(page))
+		ranked := narrowWOLHits(hits, query, publication, year)
+		if step > 0 {
+			// Say what was actually searched for: the log otherwise shows
+			// only what the owner said, and the steps are invisible.
+			logf("wol search step %d: %q, %d results, %d candidates",
+				step, ask, len(hits), len(ranked))
 		}
-		words = words[1:]
+		if len(ranked) > 0 {
+			return ranked, nil
+		}
 	}
-	// The publication and the year narrow the choice, they do not gate it.
-	// The recognizer mishears years ("dos mil once" came through as 2020), and
-	// a wrong one must not turn a title that is there into nothing: the spoken
-	// answer names what wol reported, so the owner hears which one was opened.
+	return nil, fmt.Errorf("wol: nothing found for %q", query)
+}
+
+// narrowWOLHits ranks one page of results.
+//
+// The publication and the year narrow the choice, they do not gate it. The
+// recognizer mishears years ("dos mil once" came through as 2020), and a
+// wrong one must not turn a title that is there into nothing: the spoken
+// answer names what wol reported, so the owner hears which one was opened.
+func narrowWOLHits(hits []wolHit, query, publication, year string) []wolHit {
 	ranked := rankWOLHits(hits, query, publication, year)
 	if len(ranked) == 0 && year != "" {
 		ranked = rankWOLHits(hits, query, publication, "")
@@ -318,10 +395,7 @@ func (j *JW) FindCandidates(ctx context.Context, query, publication, year string
 	if len(ranked) == 0 && publication != "" {
 		ranked = rankWOLHits(hits, query, "", "")
 	}
-	if len(ranked) == 0 {
-		return nil, fmt.Errorf("wol: nothing found for %q", query)
-	}
-	return ranked, nil
+	return ranked
 }
 
 // FindLoose is the last resort when nothing matches what he said word for

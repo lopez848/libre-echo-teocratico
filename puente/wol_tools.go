@@ -433,6 +433,26 @@ func takeOfferedRead(user string) (string, bool) {
 	return readWOLHit(hit), true
 }
 
+// plainTitle drops the marks a title carries of its own, so it can be said
+// inside another sentence.
+func plainTitle(title string) string {
+	return strings.Trim(strings.TrimSpace(title), " \u00bf?\u00a1!\"\u201c\u201d\u00ab\u00bb\u2026.")
+}
+
+// offerSay builds the question that offers one article.
+//
+// The title goes in plain and the question goes at the end: putting a title
+// that is itself a question inside another one made the speaker say
+// "\u00bfQuieres \u00bfC\u00f3mo puedo superar la muerte de alguien?", and
+// the cloud voice refused the piece that was left as pure punctuation.
+func offerSay(lead string, hit wolHit) string {
+	say := lead + " " + plainTitle(hit.Title)
+	if src := wolSource(hit.Ref); src != "" {
+		say += ", de " + src
+	}
+	return say + ". \u00bfQuieres que lo lea?"
+}
+
 // readWOLHit opens one document wol named and reads it.
 func readWOLHit(hit wolHit) string {
 	ctx, cancel := wolCtx()
@@ -471,11 +491,7 @@ func readFromJW(query, publication, year string) string {
 		// than asking him to guess his own words again.
 		if near, lerr := svc.JW.FindLoose(ctx, query, publication, year); lerr == nil && len(near) > 0 {
 			jwOffer.remember(near[0])
-			say := "No encontré ese nombre exacto. ¿Quieres " + near[0].Title
-			if src := wolSource(near[0].Ref); src != "" {
-				say += ", de " + src
-			}
-			return say + "?"
+			return offerSay("No encontré ese nombre exacto. Lo más parecido es", near[0])
 		}
 		jwOffer.clear()
 		return "No encontré nada en jw.org con ese nombre. ¿De qué publicación y de qué año es?"
@@ -487,11 +503,7 @@ func readFromJW(query, publication, year string) string {
 	if wolAmbiguous(found, wolQuery(query), publication, year) {
 		best := found[0]
 		jwOffer.remember(best)
-		say := "Encontré varios con ese nombre. ¿Quieres " + best.Title
-		if src := wolSource(best.Ref); src != "" {
-			say += ", de " + src
-		}
-		return say + "?"
+		return offerSay("Encontré varios con ese nombre. El primero es", best)
 	}
 	jwOffer.clear()
 	return readWOLHit(found[0])

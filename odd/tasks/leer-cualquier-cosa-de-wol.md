@@ -115,6 +115,22 @@ S12 Una llamada escrita en prosa se ejecuta, no se dice en voz alta (del log
    copiando el ejemplo "(¿asi?)" del prompt. Las dos frases que el modelo
    imito salen del prompt, y una llamada escrita asi se ejecuta.
 
+S13 La oferta se dice como una sola frase (del log del aparato,
+   2026-11-29). El parlante dijo "¿Quieres ¿Como puedo superar la
+   muerte de alguien?": el titulo trae sus propios signos y quedo dentro de
+   otra pregunta. La misma forma rompio la voz de la nube con
+   "¡Paz y seguridad!": `riva ... Invalid text, only punctuation`. El
+   titulo va sin sus signos y la pregunta va al final.
+
+S14 Una frase larga no deja a wol sin resultados (del log del aparato y del
+   sitio en vivo, 2026-11-29). El dueno leyo la revista en voz alta, "ideas
+   para superar la soledad, hacer buenos amigos". wol exige que todas las
+   palabras esten en el documento: esa frase devuelve 0 resultados y
+   "hacer buenos amigos" devuelve 40, con el articulo entre ellos
+   ("Hacer buenos amigos", ¡Despertad! 2026 num. 1, doc 102026006). La
+   busqueda baja por escalones hasta las palabras del final, que son el
+   titulo, y cada escalon se juzga contra todo lo que dijo.
+
 S4 Decir lo que encontro. Antes de leer, el parlante dice en una frase que
    publicacion abrio. Si no encuentra nada, lo dice y no inventa. Las
    publicaciones y los años salen de lo que devuelve wol, nunca de la
@@ -153,6 +169,24 @@ T4 [S1] desplegar y leer el articulo del pedido — ruta inline.
     "buses":{"announcement":true}}`, y en el log
     `follow-up: not armed, the bridge is reading or playing something`, que es
     el arreglo de S7 evitando el corte.
+T14 [S14] bajar por escalones hasta las palabras del titulo — ruta inline.
+    [x] hecho (2026-11-29). `wolSearchLadder`, `wolTailWords` y
+    `narrowWOLHits` en `wolfind.go`; `rankWOLHits` ahora ordena por lo que el
+    dueno nombro y despues por cuantas de sus palabras tiene el titulo. RED:
+    `TestSearchLadderEndsWithTheWordsThatAreTheTitle` y
+    `TestRankPrefersTheTitleThatHoldsMoreOfHisWords`.
+    GREEN en vivo (`WOL_LIVE=1`): los pasos 1 y 2 devuelven 0 resultados y el
+    paso 3, "hacer buenos amigos", devuelve 40 con 4 candidatos; con
+    "¡Despertad! 2026" abre doc 102026006 "Hacer buenos amigos".
+    Nota: sin el ano queda ambiguo de verdad, porque wol tiene
+    "Como hacer buenos amigos" (¡Despertad! 2016) y "Hacer buenos
+    amigos" (¡Despertad! 2026), asi que pregunta cual (S9).
+
+T13 [S13] decir la oferta como una sola frase — ruta inline.
+    [x] hecho (2026-11-29). `offerSay` y `plainTitle` en `wol_tools.go`, usados
+    en las dos ramas que ofrecen. RED: `TestTheOfferReadsAsOneSentence`
+    contaba dos signos de apertura.
+
 T12 [S12] ejecutar la llamada escrita en prosa — ruta inline.
     [x] hecho (2026-11-29). `proseToolCall` en `main.go`, mas el prompt sin
     las dos frases que el modelo copiaba ("(¿asi?)" y "llama a read_jw
@@ -342,3 +376,21 @@ L11 2026-11-29. Septimo intento del dueno. El log muestra la busqueda amplia
    limpio, compilacion ARM. De camino se arreglo una carrera vieja en el
    doble de pruebas de adbd (`adb_test.go`), que dejaba rojo todo
    `-race ./...` y habria tapado una carrera de verdad.
+
+L12 2026-11-29. Octavo intento del dueno. Lo nuevo del log ya salio limpio:
+   ninguna llamada dicha en voz alta y ningun "(¿asi?)". Quedaron dos
+   defectos, los dos reales:
+   - la oferta se dijo como "¿Quieres ¿Como puedo superar la muerte
+     de alguien?", y antes la voz de la nube se habia negado con
+     "Invalid text, only punctuation" en "¡Paz y seguridad!" (S13/T13);
+   - la busqueda amplia ofrecio tres articulos que no tenian nada que ver,
+     porque elegia la palabra mas larga ("superar") y le bastaba una palabra
+     compartida. Buscando en el sitio real se vio por que: el pedido del dueno
+     era la revista ¡Despertad! 2026 num. 1, cuyo indice son
+     "¿Por que tantas personas se sienten solas?", "Centrarse en los
+     demas", "Hacer buenos amigos" y "Encontrarle sentido a la vida"
+     (q="ideas soledad"). Es decir que la oferta anterior, "Centrarse en los
+     demas", era de la revista correcta, articulo equivocado. De ahi S14/T14.
+   Verificado: `go test -race ./...` en verde (24,2 s), `go vet` limpio,
+   compilacion ARM, prueba en vivo contra wol.jw.org, desplegado con el
+   mezclador en `"state":"idle"` y `service.puente=running`.
