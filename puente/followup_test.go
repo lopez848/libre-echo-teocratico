@@ -53,6 +53,18 @@ func newFakeWaked(t *testing.T) *fakeWaked {
 				f.calls.Add(1)
 				cmd, _ := req["cmd"].(string)
 				f.cmds <- cmd
+				// The real waked refuses anything without an args object:
+				// {"cmd":"listen"} alone answers "malformed request"
+				// (probed on the device, 2026-11-28). A fake that accepts
+				// whatever the client sends proves nothing.
+				if _, ok := req["args"].(map[string]any); !ok {
+					_, _ = c.Write([]byte(`{"v":1,"id":1,"ok":false,"error":"malformed request"}` + "\n"))
+					return
+				}
+				if v, ok := req["v"].(float64); !ok || v != 1 {
+					_, _ = c.Write([]byte(`{"v":1,"id":1,"ok":false,"error":"malformed request"}` + "\n"))
+					return
+				}
 				if f.deny != "" {
 					_, _ = c.Write([]byte(`{"v":1,"id":1,"ok":false,"error":"` + f.deny + `"}` + "\n"))
 					return

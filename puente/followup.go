@@ -31,8 +31,18 @@ func askToListen(sock string) error {
 		return errors.New("wakeword: no socket")
 	}
 	id := atomic.AddInt64(&localReqID, 2) & 0x3fffffff
-	resp, err := (&LocalTTS{Socket: sock}).call(map[string]any{"v": 1, "id": id, "cmd": "listen"})
+	// args is not optional. waked answers "malformed request" to
+	// {"v":1,"id":N,"cmd":"listen"} and accepts it only with an args object,
+	// empty or not (probed on the device, 2026-11-28).
+	resp, err := (&LocalTTS{Socket: sock}).call(map[string]any{
+		"v": 1, "id": id, "cmd": "listen", "args": map[string]any{},
+	})
 	if err != nil {
+		// The envelope carries the daemon's own words; the wrapper's
+		// "local ttsd" prefix would name the wrong daemon.
+		if msg, _ := resp["error"].(string); msg != "" {
+			return fmt.Errorf("wakeword listen: %s", msg)
+		}
 		return fmt.Errorf("wakeword listen: %w", err)
 	}
 	// waked answers {"listening":true}. Anything else is not a failure we can
@@ -189,4 +199,14 @@ func (p *pendingQuestion) arm() {
 	if p.reply != "" {
 		p.at = p.now()
 	}
+}
+
+// shorten trims a reply for the log: enough to tell which reply it was,
+// without copying whole answers into the file.
+func shorten(s string, max int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len([]rune(s)) <= max {
+		return s
+	}
+	return string([]rune(s)[:max]) + "…"
 }

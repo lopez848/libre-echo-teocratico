@@ -66,7 +66,8 @@ T3 [S1 S4] engancharlo en el handler de voz — ruta inline.
     remoto (ntfy) no abre el microfono. Suite completa 19.9 s, `vet` limpio,
     cruzada a ARM.
 T4 [S1] desplegar en el Echo y probarlo con el dueno hablando — ruta inline.
-    [ ] pendiente.
+    [ ] en curso. Desplegado tres veces; la primera prueba de voz del dueno
+    fallo y descubrio el defecto de L5. Falta repetirla.
 
 ## Log
 
@@ -145,3 +146,27 @@ L4 2026-11-28. Revision de riesgo con Gentle Shell (`nan/deepseek-v4-flash`,
    pudo confirmar y por eso no reporto: que hace waked con un segundo
    `listen` mientras ya escucha, y si audiod escribe su status de forma
    atomica; su codigo no esta en este repositorio.
+
+L5 2026-11-28. El dueno probo y no funciono: "ya probe sigue sin funcionar
+   despues de repreguntar ella no queda esperanod respuesta".
+   El log no tenia ni una linea `follow-up:`, porque solo registraba los
+   fallos de la espera, no la decision: el camino feliz era invisible. Eso se
+   arreglo primero (una linea por turno de voz diciendo si se armo o no, con
+   los primeros 60 caracteres de la respuesta del aparato) y se agrego
+   `-wake-test`, que pide la escucha una vez y sale.
+   Con esa herramienta el aparato dio la causa de inmediato:
+   `wake-test: wakeword listen: malformed request`. waked NO acepta
+   `{"v":1,"id":N,"cmd":"listen"}`. Exige `args` como objeto. Comprobado en
+   el aparato con un programa de sondeo (`status` sin args: malformed;
+   `status` con args: ok; `listen` sin args: malformed; `listen` con
+   `args:{}`: `{"listening":true}`; `args:null`: malformed; sin `v`:
+   malformed).
+   La leccion es la misma que quedo escrita para el Chromecast en
+   `tv-control.md`: un aparato falso en una prueba le da la razon a lo que el
+   cliente supone. Las 6 pruebas de `askToListen` pasaban porque mi falso
+   aceptaba cualquier cosa. Ahora el falso exige `args` y `v` como el real,
+   lo que reprodujo el fallo (RED) antes del arreglo.
+   El log del puente tambien descarto una hipotesis: `after silence: starting
+   after 14831ms` termina por silencio sostenido y no por agotar los 15 s, asi
+   que el mezclador SI ve el habla de agentd y el criterio de L4.5 (exigir
+   oir la pregunta) no es lo que lo rompia.

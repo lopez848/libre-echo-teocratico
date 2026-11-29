@@ -116,6 +116,7 @@ func main() {
 	localTTS := flag.String("local-tts", "/run/libreecho/tts-local.sock", "fallback local ttsd socket")
 	agentSock := flag.String("agent-sock", "/run/libreecho/agent.sock", "agentd socket, polled to lower the music while it listens")
 	wakeSock := flag.String("wake-sock", "/run/libreecho/wakeword.sock", "wake daemon socket, asked to listen again after the bridge asks a question; empty turns follow-up listening off")
+	wakeTest := flag.Bool("wake-test", false, "ask the wake daemon to listen once, report what it said, and exit")
 	followWindow := flag.Duration("follow-window", 30*time.Second, "how long an answer still belongs to the question the bridge asked")
 	mixerStatus := flag.String("mixer-status", "/run/libreecho-audio/status.json", "audiod state file, read to know when the assistant has finished speaking")
 	mainTTS := flag.String("main-tts", "/run/libreecho/tts.sock", "main ttsd socket, used to speak the part of a long reply that agentd drops")
@@ -157,6 +158,14 @@ func main() {
 	if tvs != nil {
 		tvs.KeyDir = *tvDir
 		svc.TVs = tvs
+	}
+	if *wakeTest {
+		if err := askToListen(*wakeSock); err != nil {
+			log.SetOutput(os.Stderr)
+			log.Fatalf("wake-test: %v", err)
+		}
+		fmt.Fprintf(os.Stderr, "wake-test: %s accepted the listen request\n", *wakeSock)
+		return
 	}
 	if *tvPair != "" {
 		if err := runTVPair(*tvPair, *tvDir, *tvPairCode); err != nil {
@@ -235,6 +244,7 @@ func main() {
 				}
 				// The owner answers now, so the window starts now.
 				s.pending.arm()
+				logf("follow-up: listening for the answer")
 				return nil
 			},
 			Poll: 200 * time.Millisecond,
@@ -360,9 +370,16 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 	s.tail.Start(rest)
 	// The bridge just asked something out loud: listen for the answer, once
 	// the speaker has finished saying it.
-	if s.pending != nil && s.follow != nil && isQuestion(reply) {
-		s.pending.remember(stripWake(strings.TrimSpace(lastUser(in.Messages))), reply)
-		s.startFollow()
+	if s.pending != nil && s.follow != nil {
+		if isQuestion(reply) {
+			s.pending.remember(stripWake(strings.TrimSpace(lastUser(in.Messages))), reply)
+			s.startFollow()
+			logf("follow-up: armed, the bridge asked %q", shorten(reply, 60))
+		} else {
+			// Every turn says which way it went: a question that silently
+			// fails to open the microphone is invisible otherwise.
+			logf("follow-up: not armed, the reply asked nothing: %q", shorten(reply, 60))
+		}
 	}
 	// After a quick question or a false wake word, go back to the reading,
 	// as speakers do with music. Not after a stop word, or when the turn
