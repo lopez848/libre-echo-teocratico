@@ -80,6 +80,19 @@ S8 La peticion puede estar en cualquier frase, no en la primera (reporte del
    signos ("¿De qué publicación y de qué año es?"), para no depender de la
    heuristica.
 
+S9 La conversacion corta tiene que sobrevivir su propio medio (del log del
+   aparato, 2026-11-29). El puente le pregunto al dueno "¿cuál es el título
+   exacto del artículo que quieres que reproduzca?" cuatro veces seguidas, y
+   entre esas cuatro no hubo ni una busqueda. Se guardaba un solo
+   intercambio, asi que en el tercer turno ya no estaba el titulo que el
+   dueno habia dicho al principio.
+   - Se guardan hasta 3 intercambios (`followUpMaxTurns`), los mas nuevos.
+   - Leer la conversacion ya no la consume: la termina el turno que no
+     pregunta nada (el handler la borra) o la ventana que se enfria.
+   - Y el prompt le dice al modelo que no pregunte el titulo exacto ni pida
+     confirmacion antes de buscar: `read_jw` ya contesta que encontro o que
+     falta, y esa respuesta pregunta sola.
+
 S4 Lo que no cambia. Un turno que no termina en pregunta no abre el
    microfono ni guarda nada. Las palabras de parada, los controles y la
    lectura en curso siguen igual que antes.
@@ -103,6 +116,17 @@ T3 [S1 S4] engancharlo en el handler de voz — ruta inline.
     GREEN: 5 pruebas sobre el handler, una de ellas prueba que el camino
     remoto (ntfy) no abre el microfono. Suite completa 19.9 s, `vet` limpio,
     cruzada a ARM.
+T9 [S9] guardar la conversacion, no un intercambio — ruta inline.
+    [x] hecho (2026-11-29). `pendingQuestion` pasa a tener `turns`,
+    `history()` y `clear()`; `take()` desaparece. RED:
+    `sent 4 messages, want the whole conversation`. GREEN: 3 pruebas nuevas
+    del handler (la conversacion completa, el tope, y que un turno que
+    termina la conversacion la borra) y las de `pendingQuestion` reescritas
+    a la semantica nueva. `-race` limpio.
+    Garantia que cambio a proposito: antes el par se consumia en el turno
+    siguiente, ahora persiste mientras la conversacion siga viva. Lo que
+    impide que un par viejo contamine un turno nuevo es el `clear()` del
+    turno que no pregunta, mas la ventana.
 T8 [S8] detectar la peticion en cualquier frase — ruta inline.
     [x] hecho (2026-11-28). RED: las tres frases del log daban
     `isQuestion = false`. Un detalle que costo un ciclo: `fold` borra la
@@ -279,3 +303,11 @@ L9 2026-11-28. El dueno noto que cuando el puente le pedia la publicacion y
    aparecio dos veces en esta funcion: colgar el microfono de la forma del
    texto en vez de de lo que el puente esta haciendo. Esta vez se arreglo por
    los dos lados, la deteccion y el texto.
+
+L10 2026-11-29. El dueno pidio otra vez y el log mostro un bucle: la misma
+   pregunta cuatro veces, sin una sola busqueda entre ellas. La causa no era
+   el microfono (ese se abrio las cuatro veces) sino la memoria: un solo
+   intercambio no alcanza para una aclaracion de tres turnos. De ahi S9/T9.
+   Al final de esa misma tanda si funciono lo nuevo de la otra funcion:
+   `follow-up: armed, the bridge asked "Encontré varios con ese nombre.
+   ¿Quieres “¡Paz y seguridad!”…"`.

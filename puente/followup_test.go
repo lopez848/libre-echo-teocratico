@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -295,15 +296,37 @@ func TestIsQuestionCatchesTheBridgesOwnQuestions(t *testing.T) {
 	}
 }
 
-func TestPendingQuestionIsUsedOnceAndThenGone(t *testing.T) {
+// The exchange is NOT consumed by reading it: a clarification can take three
+// turns and the conversation has to survive its own middle. What ends it is
+// the turn that asks nothing (chat calls clear) or the window going cold.
+func TestPendingQuestionKeepsTheExchange(t *testing.T) {
 	p := &pendingQuestion{Window: time.Minute}
 	p.remember("pon youtube", "¿En cuál TV? Tengo configurado la sala y niños.")
-	asked, reply, ok := p.take()
-	if !ok || asked != "pon youtube" || reply == "" {
-		t.Fatalf("take() = %q, %q, %v", asked, reply, ok)
+	h := p.history()
+	if len(h) != 2 || h[0].Role != "user" || h[0].Content != "pon youtube" || h[1].Role != "assistant" {
+		t.Fatalf("history() = %+v", h)
 	}
-	if _, _, ok := p.take(); ok {
-		t.Fatal("the same question was answered twice")
+	if again := p.history(); len(again) != 2 {
+		t.Fatalf("reading it consumed it: %+v", again)
+	}
+	p.clear()
+	if h := p.history(); len(h) != 0 {
+		t.Fatalf("clear() left %+v", h)
+	}
+}
+
+// Each exchange is added, oldest first, and the cap drops the oldest.
+func TestPendingQuestionCapsTheConversation(t *testing.T) {
+	p := &pendingQuestion{Window: time.Minute}
+	for i := 0; i < followUpMaxTurns+2; i++ {
+		p.remember(fmt.Sprintf("pregunta %d", i), fmt.Sprintf("¿respuesta %d?", i))
+	}
+	h := p.history()
+	if len(h) != followUpMaxTurns*2 {
+		t.Fatalf("kept %d messages, want %d", len(h), followUpMaxTurns*2)
+	}
+	if !strings.Contains(h[0].Content, "pregunta 2") {
+		t.Errorf("oldest kept is %q, want the oldest inside the cap", h[0].Content)
 	}
 }
 
@@ -314,15 +337,15 @@ func TestPendingQuestionExpires(t *testing.T) {
 	p := &pendingQuestion{Window: 30 * time.Second, Now: func() time.Time { return now }}
 	p.remember("pon youtube", "¿En cuál TV?")
 	now = now.Add(31 * time.Second)
-	if _, _, ok := p.take(); ok {
-		t.Fatal("a question from 31 seconds ago was still waiting for an answer")
+	if h := p.history(); len(h) != 0 {
+		t.Fatalf("a question from 31 seconds ago was still waiting: %+v", h)
 	}
 }
 
 func TestPendingQuestionStartsEmpty(t *testing.T) {
 	p := &pendingQuestion{Window: time.Minute}
-	if _, _, ok := p.take(); ok {
-		t.Fatal("found a pending question nobody asked")
+	if h := p.history(); len(h) != 0 {
+		t.Fatalf("found a conversation nobody had: %+v", h)
 	}
 }
 
@@ -336,7 +359,7 @@ func TestPendingWindowStartsWhenTheMicrophoneOpens(t *testing.T) {
 	now = now.Add(40 * time.Second) // a long reply, spoken past the window
 	p.arm()
 	now = now.Add(5 * time.Second) // the owner answers
-	if _, _, ok := p.take(); !ok {
+	if h := p.history(); len(h) == 0 {
 		t.Fatal("the answer was refused: the window expired while the question was still being spoken")
 	}
 }
@@ -348,8 +371,8 @@ func TestPendingQuestionExpiresAfterTheMicrophoneOpened(t *testing.T) {
 	p.remember("pon youtube", "¿En cuál TV?")
 	p.arm()
 	now = now.Add(31 * time.Second)
-	if _, _, ok := p.take(); ok {
-		t.Fatal("answered a question 31 seconds after the microphone opened")
+	if h := p.history(); len(h) != 0 {
+		t.Fatalf("answered 31 seconds after the microphone opened: %+v", h)
 	}
 }
 
@@ -472,8 +495,8 @@ func TestChatLeavesTheMicrophoneAloneForAPlainAnswer(t *testing.T) {
 	if got := asked.Load(); got != 0 {
 		t.Fatalf("opened the microphone %d times for an answer that asked nothing", got)
 	}
-	if _, _, ok := s.pending.take(); ok {
-		t.Fatal("remembered a question that was never asked")
+	if h := s.pending.history(); len(h) != 0 {
+		t.Fatalf("remembered a conversation that never happened: %+v", h)
 	}
 }
 
@@ -724,5 +747,78 @@ func TestIsQuestionCatchesAnAskInALaterSentence(t *testing.T) {
 		if isQuestion(s) {
 			t.Errorf("isQuestion(%q) = true: the microphone would open for nothing", s)
 		}
+	}
+}
+
+// The owner asked, the bridge asked back, he answered, and the bridge asked
+// the very same question four times in a row without ever searching (device
+// log, 2026-11-29). Only one exchange was kept, so by the third turn the
+// title he said at the start was gone. A short conversation has to survive
+// while it lasts.
+func TestChatKeepsTheWholeShortConversation(t *testing.T) {
+	up := &capturingUpstream{replies: []string{
+		"¿cuál es el título exacto del artículo?",
+		"¿de qué publicación es?",
+		"Listo.",
+	}}
+	s, _ := followServer(t, up)
+	voiceTurn(t, s, "léeme el artículo de paz y seguridad")
+	voiceTurn(t, s, "paz y seguridad")
+	voiceTurn(t, s, "de La Atalaya")
+
+	var sent struct {
+		Messages []chatMessage `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(up.body(2)), &sent); err != nil {
+		t.Fatalf("third request: %v", err)
+	}
+	// system + two exchanges + this turn
+	if len(sent.Messages) != 6 {
+		t.Fatalf("sent %d messages, want the whole conversation: %+v", len(sent.Messages), sent.Messages)
+	}
+	if !strings.Contains(sent.Messages[1].Content, "paz y seguridad") {
+		t.Errorf("message 1 = %+v, want his first words", sent.Messages[1])
+	}
+	if !strings.Contains(sent.Messages[4].Content, "publicación") {
+		t.Errorf("message 4 = %+v, want the second question", sent.Messages[4])
+	}
+}
+
+// It must not grow forever: a long back and forth keeps only the last few
+// exchanges.
+func TestChatCapsTheConversationItKeeps(t *testing.T) {
+	up := &capturingUpstream{replies: []string{
+		"¿cuál?", "¿cuál?", "¿cuál?", "¿cuál?", "¿cuál?", "Listo.",
+	}}
+	s, _ := followServer(t, up)
+	for i := 0; i < 6; i++ {
+		voiceTurn(t, s, "otra vez")
+	}
+	var sent struct {
+		Messages []chatMessage `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(up.body(5)), &sent); err != nil {
+		t.Fatalf("sixth request: %v", err)
+	}
+	if len(sent.Messages) > 8 {
+		t.Fatalf("sent %d messages: the conversation kept growing", len(sent.Messages))
+	}
+}
+
+// And a turn that ends the conversation clears it.
+func TestChatForgetsTheConversationWhenItEnds(t *testing.T) {
+	up := &capturingUpstream{replies: []string{"¿cuál es el título?", "Listo.", "Listo."}}
+	s, _ := followServer(t, up)
+	voiceTurn(t, s, "léeme algo")
+	voiceTurn(t, s, "el de paz")   // answered, reply asks nothing
+	voiceTurn(t, s, "qué hora es") // unrelated
+	var sent struct {
+		Messages []chatMessage `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(up.body(2)), &sent); err != nil {
+		t.Fatalf("third request: %v", err)
+	}
+	if len(sent.Messages) != 2 {
+		t.Fatalf("sent %d messages, want system + the turn: %+v", len(sent.Messages), sent.Messages)
 	}
 }

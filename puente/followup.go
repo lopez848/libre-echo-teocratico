@@ -224,17 +224,23 @@ func busySpeaking() bool {
 	return svc.Player != nil && svc.Player.Active()
 }
 
-// pendingQuestion remembers the turn that ended in a question.
+// followUpMaxTurns is how many exchanges of one conversation are kept. The
+// bridge asked the owner the same question four times in a row because only
+// the last exchange survived, so by the third turn the title he said at the
+// start was gone.
+const followUpMaxTurns = 3
+
+// pendingQuestion holds the conversation in progress.
 //
 // agentd sends one turn with no history, and the bridge builds the
-// conversation from the system prompt and that turn alone, so the answer to a
-// question would arrive with nothing to attach it to. Keeping the pair for a
-// short while is what turns "el de los niños" back into an answer.
+// conversation from the system prompt and that turn alone, so an answer would
+// arrive with nothing to attach it to. Keeping the last few exchanges for a
+// short while is what turns "el de los niños" back into an answer, and what
+// stops the bridge from asking the same thing twice.
 type pendingQuestion struct {
 	mu     sync.Mutex
-	asked  string // what the owner said
-	reply  string // the question the bridge answered with
-	at     time.Time
+	turns  []chatMessage    // user and assistant, alternating, oldest first
+	at     time.Time        // when the window last restarted
 	Window time.Duration    // how long an answer still belongs to it
 	Now    func() time.Time // tests only
 	misses int              // turns in a row the bridge did not understand
@@ -263,26 +269,39 @@ func (p *pendingQuestion) now() time.Time {
 	return time.Now()
 }
 
+// remember adds one exchange and restarts the window.
 func (p *pendingQuestion) remember(asked, reply string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.asked, p.reply, p.at = asked, reply, p.now()
+	p.turns = append(p.turns,
+		chatMessage{Role: "user", Content: asked},
+		chatMessage{Role: "assistant", Content: reply})
+	if n := len(p.turns); n > followUpMaxTurns*2 {
+		p.turns = append([]chatMessage(nil), p.turns[n-followUpMaxTurns*2:]...)
+	}
+	p.at = p.now()
 }
 
-// take returns the pending pair and forgets it. A pair older than the window
-// is gone: the owner walked away and came back with something else.
-func (p *pendingQuestion) take() (string, string, bool) {
+// history returns the conversation so far, or nothing when it went cold. It
+// does not consume it: the conversation has to survive its own middle.
+func (p *pendingQuestion) history() []chatMessage {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.reply == "" {
-		return "", "", false
+	if len(p.turns) == 0 {
+		return nil
 	}
-	asked, reply, at := p.asked, p.reply, p.at
-	p.asked, p.reply = "", ""
-	if p.now().Sub(at) > p.Window {
-		return "", "", false
+	if p.now().Sub(p.at) > p.Window {
+		p.turns = nil
+		return nil
 	}
-	return asked, reply, true
+	return append([]chatMessage(nil), p.turns...)
+}
+
+// clear forgets the conversation: the last turn ended it.
+func (p *pendingQuestion) clear() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.turns = nil
 }
 
 // arm restarts the window at the moment the microphone opens. A long reply
@@ -291,7 +310,7 @@ func (p *pendingQuestion) take() (string, string, bool) {
 func (p *pendingQuestion) arm() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.reply != "" {
+	if len(p.turns) > 0 {
 		p.at = p.now()
 	}
 }

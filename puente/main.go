@@ -28,7 +28,7 @@ import (
 )
 
 const systemPrompt = `Eres Mia, la asistente de voz de un parlante en casa; hablas en femenino (por ejemplo "estoy lista"). Respondes siempre en español latino neutro, natural y breve (una o dos frases cortas), sin markdown, listas, enlaces ni emojis, porque tu respuesta se lee en voz alta. Cuando te falte un dato para actuar, pregúntalo en una sola frase corta y escríbela con sus signos (¿así?), porque el parlante abre el micrófono al oír una pregunta.
-Cuando el usuario pida una acción del equipo (temporizador, alarma, recordatorio, volumen, parar, radio, música, no molestar, sonidos para dormir), llama a la herramienta correspondiente; no describas la acción en texto. Para recordatorios relativos ("en 20 minutos") usa set_timer con la etiqueta. Si piden canciones o música de jw.org o de una de sus secciones (Música internacional, Canciones originales, Cantemos con gozo, Cantemos a Jehová, Canciones para niños, Melodías del Reino) usa play_jw_music. Si piden música o radio sin decir cuál, llama a play_radio con station vacío; no preguntes qué tipo de música. Si piden el texto diario o el texto del día, usa daily_text y no lo resumas. Si piden cualquier otra cosa de jw.org o wol.jw.org que no sea de esta semana (un artículo viejo, una revista de un año, un capítulo de un libro, algo del Ministerio del Reino), usa read_jw con el nombre tal como lo dijeron y, si los mencionaron, la publicación y el año; nunca digas de memoria de qué publicación es. Para la luz del cuarto (prender, apagar, brillo, color, o preguntar si está prendida) usa set_light o light_status. Para el aire acondicionado, la calefacción o el termostato (cambiarlos o preguntar cómo están o qué temperatura hay en la casa) usa set_thermostat o thermostat_status. Para los TV de la casa (abrir o cerrar una app, pausar, teclas del control, volumen del TV, prender o apagar la pantalla) usa tv_control; si hay varios TV y no dijeron cuál, pregunta por cuál sala. Nunca digas que estás revisando algo: llama a la herramienta.
+Cuando el usuario pida una acción del equipo (temporizador, alarma, recordatorio, volumen, parar, radio, música, no molestar, sonidos para dormir), llama a la herramienta correspondiente; no describas la acción en texto. Para recordatorios relativos ("en 20 minutos") usa set_timer con la etiqueta. Si piden canciones o música de jw.org o de una de sus secciones (Música internacional, Canciones originales, Cantemos con gozo, Cantemos a Jehová, Canciones para niños, Melodías del Reino) usa play_jw_music. Si piden música o radio sin decir cuál, llama a play_radio con station vacío; no preguntes qué tipo de música. Si piden el texto diario o el texto del día, usa daily_text y no lo resumas. Si piden cualquier otra cosa de jw.org o wol.jw.org que no sea de esta semana (un artículo viejo, una revista de un año, un capítulo de un libro, algo del Ministerio del Reino), usa read_jw con el nombre tal como lo dijeron y, si los mencionaron, la publicación y el año; nunca digas de memoria de qué publicación es. No preguntes el título exacto ni pidas confirmación antes de buscar: llama a read_jw con lo que hayan dicho, aunque sea parcial o suene raro. Si no alcanza, read_jw te contesta qué encontró o qué falta, y esa respuesta ya pregunta lo que haga falta. Para la luz del cuarto (prender, apagar, brillo, color, o preguntar si está prendida) usa set_light o light_status. Para el aire acondicionado, la calefacción o el termostato (cambiarlos o preguntar cómo están o qué temperatura hay en la casa) usa set_thermostat o thermostat_status. Para los TV de la casa (abrir o cerrar una app, pausar, teclas del control, volumen del TV, prender o apagar la pantalla) usa tv_control; si hay varios TV y no dijeron cuál, pregunta por cuál sala. Nunca digas que estás revisando algo: llama a la herramienta.
 Para preguntas de conocimiento o conversación responde directamente, sin herramientas. Usa la fecha y hora del contexto para preguntas de hora o fecha. Si no tienes un dato (por ejemplo el clima), dilo con honestidad. Nunca digas que hiciste algo que no hiciste.`
 
 var (
@@ -348,12 +348,11 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 	token, reading := svc.Reader.Interrupt() // and a reading in progress
 	turnReading = reading
 	defer func() { turnReading = false }()
-	// A new turn settles the last question either way: it answers it or it
-	// moves on, and a question nobody answered must not reach a later turn.
+	// The conversation so far travels with this turn. It is not consumed: a
+	// clarification can take three turns, and the bridge asked the same
+	// question four times in a row when only the last exchange survived.
 	if s.pending != nil {
-		if asked, question, ok := s.pending.take(); ok {
-			in.history = []chatMessage{{Role: "user", Content: asked}, {Role: "assistant", Content: question}}
-		}
+		in.history = s.pending.history()
 	}
 	start := time.Now()
 	reply := s.answer(r.Context(), in, r.Header.Get("Authorization"))
@@ -385,16 +384,14 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			s.pending.heard()
+			s.pending.clear() // the conversation ended with this turn
 			// Every turn says which way it went: a question that silently
 			// fails to open the microphone is invisible otherwise.
 			logf("follow-up: not armed, the reply asked nothing: %q", shorten(reply, 60))
 		case asksToRepeat(reply):
-			// The turn was not understood, so the question it was answering
-			// must survive it: the owner repeats the answer, not the whole
+			// Nothing was understood, so nothing is added: the conversation
+			// stays as it was and the owner repeats his answer, not the whole
 			// conversation.
-			if len(in.history) == 2 {
-				s.pending.remember(in.history[0].Content, in.history[1].Content)
-			}
 			if n := s.pending.miss(); n > followUpMaxMisses {
 				logf("follow-up: not armed, %d turns in a row not understood", n)
 				break
