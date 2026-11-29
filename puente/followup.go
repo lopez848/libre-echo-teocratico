@@ -135,15 +135,35 @@ func (f *followUpListener) sleep(ctx context.Context) error {
 	}
 }
 
+// askingOpeners are the ways a reply starts when it wants something from the
+// owner. The model writes plenty of questions with no marks at all ("dime
+// qué artículo quieres escuchar y de qué fuente"), and the bridge cannot
+// make the microphone depend on the model's punctuation.
+var askingOpeners = []string{
+	"dime", "dinos", "me dices", "me puedes decir", "puedes decirme",
+	"quieres", "quisieras", "deseas", "prefieres", "te gustaria",
+	"cual", "cuales", "cuanto", "cuanta", "cuantos", "cuantas",
+	"quien", "quienes", "que ", "necesito saber", "confirmas",
+}
+
 // isQuestion reports whether a spoken reply is waiting for an answer.
 //
-// It looks for a question mark anywhere, not at the end: Spanish opens the
+// The marks are checked anywhere, not at the end: Spanish opens the
 // question, and the bridge's own clarifications put the rest of the sentence
-// after it ("¿En cuál TV? Tengo configurado la sala y niños."). The cost of
-// being wrong is one microphone window nobody uses, so a reply that merely
-// mentions a question counts too.
+// after it ("¿En cuál TV? Tengo configurado la sala y niños."). When the
+// marks are missing the opening words decide. The cost of being wrong is one
+// microphone window nobody uses.
 func isQuestion(reply string) bool {
-	return strings.ContainsAny(reply, "?¿")
+	if strings.ContainsAny(reply, "?¿") {
+		return true
+	}
+	q := fold(reply)
+	for _, open := range askingOpeners {
+		if strings.HasPrefix(q, open) {
+			return true
+		}
+	}
+	return false
 }
 
 // followUpMaxMisses is how many times in a row the bridge may say it did not

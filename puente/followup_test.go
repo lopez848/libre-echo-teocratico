@@ -634,3 +634,35 @@ func TestChatForgivesTheMissesOnceItUnderstands(t *testing.T) {
 	}
 	t.Fatalf("after being understood the count was not cleared: %d openings", asked.Load())
 }
+
+// The model writes questions without the marks Spanish requires. These two
+// came from the device's own log (2026-11-28) and left the microphone shut,
+// which is the bug the owner reported: "no quedo escuchando".
+func TestIsQuestionCatchesQuestionsWithoutMarks(t *testing.T) {
+	asks := []string{
+		"dime qué artículo quieres escuchar y de qué fuente",
+		"quieres escuchar el estudio de La Atalaya o el estudio bíblico",
+		"cuál de los dos pongo",
+		"dime cuál",
+		"prefieres el de la sala",
+		"me dices en qué TV",
+	}
+	for _, s := range asks {
+		if !isQuestion(s) {
+			t.Errorf("isQuestion(%q) = false: the owner would be talking to a shut microphone", s)
+		}
+	}
+	plain := []string{
+		"Listo.",
+		"Abriendo youtube en el TV de Sala.",
+		"Son las ocho y media.",
+		"No sé enviar esa tecla.",
+		"Ya quedó apagada la luz del cuarto.",
+		"",
+	}
+	for _, s := range plain {
+		if isQuestion(s) {
+			t.Errorf("isQuestion(%q) = true: the microphone would open for nothing", s)
+		}
+	}
+}

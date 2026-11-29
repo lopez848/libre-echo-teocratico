@@ -55,6 +55,17 @@ S5 Seguir escuchando cuando no entiende (pedido del dueno el 2026-11-28:
      ruidoso dejaria el microfono abriendose sin fin. Entenderlo una vez
      borra la cuenta.
 
+S6 Preguntas sin signos (reporte del dueno el 2026-11-28: "no quedo
+   escuchando"). El modelo escribe preguntas sin los signos que el espanol
+   pide, y el microfono no puede depender de su puntuacion. Del log del
+   aparato: "dime qué artículo quieres escuchar y de qué fuente" y "quieres
+   escuchar el estudio de La Atalaya o el estudio bíblico", las dos sin
+   signo y las dos sin abrir el microfono.
+   - Cuando faltan los signos deciden las palabras de arranque
+     (`askingOpeners`).
+   - Y se ataca la raiz: el prompt del sistema le pide al modelo que
+     pregunte en una frase corta y con sus signos.
+
 S4 Lo que no cambia. Un turno que no termina en pregunta no abre el
    microfono ni guarda nada. Las palabras de parada, los controles y la
    lectura en curso siguen igual que antes.
@@ -84,6 +95,12 @@ T5 [S5] seguir escuchando cuando no entiende — ruta inline.
     GREEN: 5 pruebas, entre ellas la del tope y la de que la pregunta
     sobrevive al turno mal oido. Suite completa 21 s, `vet` limpio, `-race`
     limpio, desplegado.
+T6 [S6] reconocer las preguntas sin signos — ruta inline.
+    [x] hecho (2026-11-28). `askingOpeners` en `isQuestion`, mas la
+    instruccion en `systemPrompt`. RED: las 6 frases del log y de la misma
+    forma daban `isQuestion = false`. GREEN: la prueba pasa y las
+    afirmaciones siguen fuera. Suite completa 21 s, `vet` limpio,
+    desplegado.
 T4 [S1] desplegar en el Echo y probarlo con el dueno hablando — ruta inline.
     [x] hecho (2026-11-28). El dueno hablo y la cadena completa quedo en el
     log del aparato:
@@ -218,3 +235,19 @@ L7 2026-11-28. El dueno confirmo que dijo "sala", asi que el TV elegido fue
    nuevas fallaron porque el aparato falso compartia el contador de "esta
    hablando" entre turnos y del segundo en adelante nunca hablaba. Ahora
    habla a rafagas, como el real.
+
+L8 2026-11-28. El dueno: "no quedo escuchando y cuano lo pregunta es muy
+   larga la mocha". Son dos cosas.
+   La primera la explico el log: las dos respuestas que no armaron el
+   seguimiento eran preguntas sin un solo signo. Mi deteccion dependia de la
+   puntuacion del modelo, que no es de fiar (S6, T6).
+   La segunda, el corte de las preguntas largas, no se puede atribuir
+   todavia. `tailSpeaker.Speaking()` esta activo desde `Start` hasta el
+   final, espera incluida, asi que la escucha de seguimiento no abre el
+   microfono mientras la cola este pendiente y no es ella la que la corta.
+   Lo que si pasa: una respuesta mas larga que `agentdReplyMax` (560) se
+   dice en dos voces, agentd la primera parte y el puente el resto, y
+   cualquier turno nuevo cancela ese resto (`s.tail.Cancel()`). Falta el
+   dato: se agrego `long reply: N chars, M pieces the bridge speaks itself`
+   al log para saber si la respuesta cortada venia partida. Pendiente de que
+   el dueno repita una pregunta larga.
