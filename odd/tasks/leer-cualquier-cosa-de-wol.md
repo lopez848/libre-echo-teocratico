@@ -131,6 +131,16 @@ S14 Una frase larga no deja a wol sin resultados (del log del aparato y del
    busqueda baja por escalones hasta las palabras del final, que son el
    titulo, y cada escalon se juzga contra todo lo que dijo.
 
+S15 La pregunta nombra los dos y la respuesta elige (del sitio en vivo,
+   2026-11-29). wol tiene de verdad dos articulos casi con el mismo nombre,
+   "Como hacer buenos amigos" (¡Despertad! 2016) y "Hacer buenos amigos"
+   (¡Despertad! 2026), y devuelve primero el que el dueno NO pidio. La
+   pregunta nombra los dos con su publicacion y su ano, y la respuesta elige
+   sin volver al modelo: por ano ("el de 2026", "el de dos mil veintiseis",
+   "el del ochenta y nueve"), por publicacion ("el del Ministerio del
+   Reino") o por orden ("el primero", "el segundo"). Una respuesta que calza
+   con los dos, o con ninguno, pasa al modelo con la conversacion detras.
+
 S4 Decir lo que encontro. Antes de leer, el parlante dice en una frase que
    publicacion abrio. Si no encuentra nada, lo dice y no inventa. Las
    publicaciones y los años salen de lo que devuelve wol, nunca de la
@@ -169,6 +179,19 @@ T4 [S1] desplegar y leer el articulo del pedido — ruta inline.
     "buses":{"announcement":true}}`, y en el log
     `follow-up: not armed, the bridge is reading or playing something`, que es
     el arreglo de S7 evitando el corte.
+T15 [S15] nombrar los dos y resolver la eleccion — ruta inline.
+    [x] hecho (2026-11-29). `offeredRead` guarda hasta dos (`rememberMany`,
+    `offerChoices`), mas `chooseSay`, `nameOf`, `offerWords`, `yearSaid` y
+    `pickFromOffer` en `wol_tools.go`. RED:
+    `TestTheQuestionNamesBothAndHisAnswerPicks` y
+    `TestPickingOneOfTwoReadsItRightAway`.
+    Comprobado en vivo con el pedido del dueno: la frase sale
+    "Encontre varios; los dos mas parecidos son Como hacer buenos amigos, de
+    ¡Despertad! 2016, y Hacer buenos amigos, de ¡Despertad! 2026.
+    ¿Cual quieres?", y "el de 2026", "el de dos mil veintiseis" y "el
+    segundo" eligen el de 2026; "el de ¡Despertad!" no elige ninguno,
+    porque calza con los dos.
+
 T14 [S14] bajar por escalones hasta las palabras del titulo — ruta inline.
     [x] hecho (2026-11-29). `wolSearchLadder`, `wolTailWords` y
     `narrowWOLHits` en `wolfind.go`; `rankWOLHits` ahora ordena por lo que el
@@ -394,3 +417,11 @@ L12 2026-11-29. Octavo intento del dueno. Lo nuevo del log ya salio limpio:
    Verificado: `go test -race ./...` en verde (24,2 s), `go vet` limpio,
    compilacion ARM, prueba en vivo contra wol.jw.org, desplegado con el
    mezclador en `"state":"idle"` y `service.puente=running`.
+
+L13 2026-11-29. Al comprobar S14 en el sitio real aparecio un problema que el
+   log no mostraba todavia: sin el ano, el pedido del dueno es ambiguo de
+   verdad, y wol devuelve primero el articulo de 2016. Ofrecer solo el
+   primero convertia un "si" en el articulo equivocado, asi que la pregunta
+   ahora nombra los dos (S15/T15). Desplegado con el mezclador en
+   `"state":"idle"` y `service.puente=running`; `go test -race ./...` en
+   verde (23,6 s) y `go vet` limpio.

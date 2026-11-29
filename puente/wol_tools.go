@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -362,12 +364,13 @@ func playMorningWorship(mode string) string {
 // said the tool call out loud instead of making it.
 var jwOffer = &offeredRead{Window: 90 * time.Second}
 
-// offeredRead remembers one offer for as long as the answer to it can still
-// arrive.
+// offeredRead remembers what was offered for as long as the answer to it can
+// still arrive. It holds one article, or the two the bridge named when it
+// asked which one.
 type offeredRead struct {
-	mu  sync.Mutex
-	hit wolHit
-	at  time.Time
+	mu   sync.Mutex
+	hits []wolHit
+	at   time.Time
 
 	Window time.Duration
 	Now    func() time.Time // the tests move time
@@ -380,30 +383,41 @@ func (o *offeredRead) now() time.Time {
 	return time.Now()
 }
 
-func (o *offeredRead) remember(hit wolHit) {
+func (o *offeredRead) remember(hit wolHit) { o.rememberMany([]wolHit{hit}) }
+
+// rememberMany keeps the articles the question named, in the order it named
+// them, so "el segundo" means something.
+func (o *offeredRead) rememberMany(hits []wolHit) {
+	if len(hits) > offerChoices {
+		hits = hits[:offerChoices]
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.hit, o.at = hit, o.now()
+	o.hits, o.at = append([]wolHit(nil), hits...), o.now()
 }
 
 func (o *offeredRead) clear() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.hit, o.at = wolHit{}, time.Time{}
+	o.hits, o.at = nil, time.Time{}
 }
+
+// offerChoices is how many articles one spoken question can name. Two is
+// what fits in a sentence somebody has to hold in their head.
+const offerChoices = 2
 
 // take hands the offer over once and forgets it, whatever the answer turns
 // out to be: an offer is about the question just asked, not about the rest of
 // the conversation.
-func (o *offeredRead) take() (wolHit, bool) {
+func (o *offeredRead) take() ([]wolHit, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	hit, at := o.hit, o.at
-	o.hit, o.at = wolHit{}, time.Time{}
-	if hit.Doc == 0 || at.IsZero() || o.now().Sub(at) > o.Window {
-		return wolHit{}, false
+	hits, at := o.hits, o.at
+	o.hits, o.at = nil, time.Time{}
+	if len(hits) == 0 || at.IsZero() || o.now().Sub(at) > o.Window {
+		return nil, false
 	}
-	return hit, true
+	return hits, true
 }
 
 // offerYes is every way the owner says yes to a question with one article in
@@ -419,18 +433,132 @@ var offerYes = map[string]bool{
 	"eso mismo": true, "si ese": true, "si esa": true,
 }
 
-// takeOfferedRead reads the article the bridge just offered when the answer
-// is a plain yes.
+// takeOfferedRead answers the question the bridge just asked: a plain yes to
+// one article, or the words that single out one of two.
 func takeOfferedRead(user string) (string, bool) {
-	hit, ok := jwOffer.take()
-	if !ok || !offerYes[fold(user)] {
+	hits, ok := jwOffer.take()
+	if !ok || svc.JW == nil {
 		return "", false
 	}
-	if svc.JW == nil {
+	if len(hits) == 1 {
+		if !offerYes[fold(user)] {
+			return "", false
+		}
+		logf("wol offer accepted: %q (%d)", hits[0].Title, hits[0].Doc)
+		return readWOLHit(hits[0]), true
+	}
+	hit, ok := pickFromOffer(user, hits)
+	if !ok {
 		return "", false
 	}
-	logf("wol offer accepted: %q (%d)", hit.Title, hit.Doc)
+	logf("wol choice: %q (%d) from %q", hit.Title, hit.Doc, user)
 	return readWOLHit(hit), true
+}
+
+// chooseSay asks which of two articles he meant.
+//
+// wol has two with almost the same name ("Cómo hacer buenos amigos",
+// ¡Despertad! 2016, and "Hacer buenos amigos", ¡Despertad! 2026) and returns
+// the one he did not mean first, so naming only the first turns a yes into
+// the wrong article.
+func chooseSay(hits []wolHit) string {
+	if len(hits) == 1 {
+		return offerSay("Encontré uno parecido:", hits[0])
+	}
+	lead := "Encontré dos parecidos:"
+	if len(hits) > 2 {
+		lead = "Encontré varios; los dos más parecidos son"
+	}
+	say := lead + " " + nameOf(hits[0]) + ", y " + nameOf(hits[1])
+	return say + ". ¿Cuál quieres?"
+}
+
+// nameOf says one article the way the owner can answer it back.
+func nameOf(hit wolHit) string {
+	name := plainTitle(hit.Title)
+	if src := wolSource(hit.Ref); src != "" {
+		name += ", de " + src
+	}
+	return name
+}
+
+// yearSaid holds the last two digits of a year as they are said out loud, so
+// "el del ochenta y nueve" and "dos mil veintiséis" both find their article.
+var yearSaid = [100]string{
+	"", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho",
+	"nueve", "diez", "once", "doce", "trece", "catorce", "quince",
+	"dieciseis", "diecisiete", "dieciocho", "diecinueve", "veinte",
+	"veintiuno", "veintidos", "veintitres", "veinticuatro", "veinticinco",
+	"veintiseis", "veintisiete", "veintiocho", "veintinueve",
+}
+
+func init() {
+	tens := map[int]string{3: "treinta", 4: "cuarenta", 5: "cincuenta",
+		6: "sesenta", 7: "setenta", 8: "ochenta", 9: "noventa"}
+	for t, word := range tens {
+		yearSaid[t*10] = word
+		for u := 1; u <= 9; u++ {
+			yearSaid[t*10+u] = word + " y " + yearSaid[u]
+		}
+	}
+}
+
+var reYear = regexp.MustCompile(`\b(19|20)\d{2}\b`)
+
+// offerWords is what the owner can say to mean this article and not the other
+// one: its year, in digits and out loud, and the words of its publication.
+func offerWords(hit wolHit) []string {
+	var out []string
+	src := wolSource(hit.Ref)
+	for _, y := range reYear.FindAllString(hit.Ref, -1) {
+		out = append(out, y)
+		n, err := strconv.Atoi(y[2:])
+		if err == nil && n > 0 && yearSaid[n] != "" {
+			out = append(out, yearSaid[n])
+		}
+	}
+	for _, w := range wolTitleWords(src) {
+		if len(w) > 3 && !reYear.MatchString(w) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// pickFromOffer finds which of the articles just named he answered with. It
+// takes only an answer that singles out exactly one: anything that fits both,
+// or neither, goes to the model with the conversation behind it.
+func pickFromOffer(said string, hits []wolHit) (wolHit, bool) {
+	f := " " + fold(said) + " "
+	var matched []wolHit
+	for _, hit := range hits {
+		for _, w := range offerWords(hit) {
+			if strings.Contains(f, " "+w+" ") || strings.Contains(f, " "+w+",") {
+				matched = append(matched, hit)
+				break
+			}
+		}
+	}
+	if len(matched) == 1 {
+		return matched[0], true
+	}
+	if len(matched) > 1 {
+		return wolHit{}, false
+	}
+	// No publication and no year: the order the question named them in.
+	first := []string{"primero", "primera", "primer"}
+	second := []string{"segundo", "segunda", "ultimo", "ultima"}
+	for _, w := range first {
+		if strings.Contains(f, " "+w+" ") {
+			return hits[0], true
+		}
+	}
+	for _, w := range second {
+		if strings.Contains(f, " "+w+" ") {
+			return hits[1], true
+		}
+	}
+	return wolHit{}, false
 }
 
 // plainTitle drops the marks a title carries of its own, so it can be said
@@ -501,9 +629,8 @@ func readFromJW(query, publication, year string) string {
 	// so a plain "sí" is enough: the follow-up hands this question back to
 	// the model as history, and the full title travels with it.
 	if wolAmbiguous(found, wolQuery(query), publication, year) {
-		best := found[0]
-		jwOffer.remember(best)
-		return offerSay("Encontré varios con ese nombre. El primero es", best)
+		jwOffer.rememberMany(found)
+		return chooseSay(found)
 	}
 	jwOffer.clear()
 	return readWOLHit(found[0])

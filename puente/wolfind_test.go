@@ -770,12 +770,12 @@ func TestOfferingAnArticleRemembersIt(t *testing.T) {
 	if !strings.Contains(got, "¿Quieres") {
 		t.Fatalf("answer %q: the bridge should have offered the article it did find", got)
 	}
-	hit, ok := jwOffer.take()
+	hits, ok := jwOffer.take()
 	if !ok {
 		t.Fatalf("the bridge offered %q and remembered nothing", got)
 	}
-	if !strings.Contains(got, plainTitle(hit.Title)) {
-		t.Errorf("it offered %q out loud but remembered %q", got, hit.Title)
+	if !strings.Contains(got, plainTitle(hits[0].Title)) {
+		t.Errorf("it offered %q out loud but remembered %q", got, hits[0].Title)
 	}
 }
 
@@ -903,5 +903,63 @@ func TestWOLLiveFindsTheMagazineArticle(t *testing.T) {
 	t.Logf("read doc=%d %q | %s", hit.Doc, hit.Title, hit.Ref)
 	if !strings.Contains(hit.Ref, "2026") {
 		t.Errorf("picked %q (%s), want the 2026 one", hit.Title, hit.Ref)
+	}
+}
+
+// wol really has two articles with almost the same name, and the first one
+// wol returns is not the one the owner meant ("Cómo hacer buenos amigos",
+// ¡Despertad! 2016, before "Hacer buenos amigos", ¡Despertad! 2026). Offering
+// only the first turns a yes into the wrong article, so the question names
+// both and his answer picks one.
+func TestTheQuestionNamesBothAndHisAnswerPicks(t *testing.T) {
+	two := []wolHit{
+		{Title: "Cómo hacer buenos amigos", Doc: 101, Ref: "g16 núm. 1 págs. 10-11 - ¡Despertad! 2016"},
+		{Title: "Hacer buenos amigos", Doc: 102026006, Ref: "g26 núm. 1 págs. 10-12 - ¡Despertad! 2026"},
+	}
+	say := chooseSay(two)
+	for _, want := range []string{"Cómo hacer buenos amigos", "Hacer buenos amigos", "2016", "2026"} {
+		if !strings.Contains(say, want) {
+			t.Errorf("question %q does not name %q", say, want)
+		}
+	}
+	if strings.Count(say, "¿") != 1 || !strings.HasSuffix(say, "?") {
+		t.Errorf("question %q must hold exactly one question, at the end", say)
+	}
+
+	cases := map[string]int{
+		"el de dos mil veintiséis": 102026006,
+		"el del 2026":              102026006,
+		"el de 2016":               101,
+		"el segundo":               102026006,
+		"el primero":               101,
+	}
+	for said, want := range cases {
+		hit, ok := pickFromOffer(said, two)
+		if !ok || hit.Doc != want {
+			t.Errorf("%q picked %d (%v), want %d", said, hit.Doc, ok, want)
+		}
+	}
+	for _, said := range []string{"no sé", "el de ¡Despertad!", "los dos"} {
+		if hit, ok := pickFromOffer(said, two); ok {
+			t.Errorf("%q picked %q, but it does not single out one", said, hit.Title)
+		}
+	}
+}
+
+// The answer to a question with two articles in it reads the one he picked,
+// without asking the model.
+func TestPickingOneOfTwoReadsItRightAway(t *testing.T) {
+	jwReadingServer(t, fakeWOLSite(t, nil))
+	jwOffer.rememberMany([]wolHit{
+		{Title: "Otro artículo", Doc: 999, Ref: "g16 núm. 1 - ¡Despertad! 2016"},
+		{Title: "¿Qué tal si sale a predicar los domingos?", Doc: 202011166,
+			Ref: "km 5/11 pág. 2 - Ministerio del Reino 2011"},
+	})
+	got, ok := takeOfferedRead("el del Ministerio del Reino")
+	if !ok {
+		t.Fatalf("his answer did not pick either one: %q", got)
+	}
+	if !strings.Contains(got, "predicar los domingos") {
+		t.Errorf("answer %q read the wrong one", got)
 	}
 }
