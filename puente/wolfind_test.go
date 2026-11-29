@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -465,5 +466,93 @@ func TestFindReadingDoesNotRetryWhenResultsSimplyDoNotMatch(t *testing.T) {
 	}
 	if len(queries) != 1 {
 		t.Fatalf("asked wol %d times (%q), want 1", len(queries), queries)
+	}
+}
+
+// wolPage builds a search page with the real markup, for cases the captured
+// fixtures do not contain.
+func wolPage(hits []wolHit) string {
+	var b strings.Builder
+	for _, h := range hits {
+		b.WriteString(`<ul class="results"><li class="caption">`)
+		b.WriteString(`<a class="lnk" href="/es/wol/d/r4/lp-s/` + strconv.Itoa(h.Doc) + `?q=x&p=par">`)
+		b.WriteString(h.Title)
+		b.WriteString(`</a></li><li class="result"><ul class="resultItems">`)
+		b.WriteString(`<li class="ref">` + h.Ref + `</li></ul></li></ul>`)
+	}
+	return "<html><body>" + b.String() + "</body></html>"
+}
+
+var violenceHits = []wolHit{
+	{Doc: 11, Title: "La violencia. Pronto terminará", Ref: "g89 8/5 pág. 3 - ¡Despertad! 1989"},
+	{Doc: 12, Title: "La violencia en el mundo", Ref: "w90 1/1 pág. 5 - La Atalaya 1990"},
+}
+
+// The owner said just "la violencia" and got nothing, although the article is
+// there: the selector demanded two matching title words and his phrase had
+// one useful word (measured 2026-11-28). A short title must produce
+// candidates.
+func TestRankWOLHitsAcceptsAShortTitle(t *testing.T) {
+	got := rankWOLHits(violenceHits, "la violencia", "", "")
+	if len(got) != 2 {
+		t.Fatalf("ranked %d candidates, want both: %+v", len(got), got)
+	}
+}
+
+// When he does name the publication and the year, there is a clear winner and
+// nothing to ask.
+func TestRankWOLHitsPutsTheNamedPublicationFirst(t *testing.T) {
+	got := rankWOLHits(violenceHits, "la violencia", "Despertad", "1989")
+	if len(got) == 0 || got[0].Doc != 11 {
+		t.Fatalf("ranked %+v, want the ¡Despertad! 1989 one first", got)
+	}
+	if hit, ok := pickWOLHit(violenceHits, "la violencia", "Despertad", "1989"); !ok || hit.Doc != 11 {
+		t.Fatalf("pickWOLHit chose %+v, ok=%v", hit, ok)
+	}
+}
+
+// The article still wins over the programmes that merely cite it.
+func TestRankWOLHitsStillPrefersTheArticleItself(t *testing.T) {
+	hits := ParseWOLSearch(searchFixture(t))
+	got := rankWOLHits(hits, "¿Qué tal si sale a predicar los domingos?", "Ministerio del Reino", "2011")
+	if len(got) == 0 || got[0].Doc != 202011166 {
+		t.Fatalf("ranked %+v, want the article first", got)
+	}
+}
+
+// Several fit and he named no publication: ask which one instead of guessing,
+// naming the first candidate with its publication so a plain "sí" is enough
+// (the follow-up sends the question back to the model as history).
+func TestReadFromJWAsksWhichOneWhenSeveralFit(t *testing.T) {
+	page := wolPage(violenceHits)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/wol/s/") {
+			_, _ = w.Write([]byte(page))
+			return
+		}
+		t.Error("it fetched a document instead of asking which one")
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	jwReadingServer(t, &JW{HTTP: srv.Client(), WOLBase: srv.URL})
+
+	got := readFromJW("la violencia", "", "")
+	if !strings.Contains(got, "Pronto terminará") || !strings.Contains(got, "Despertad") {
+		t.Fatalf("answer %q should name the first candidate with its publication", got)
+	}
+	if !isQuestion(got) {
+		t.Fatalf("answer %q must be a question, or the microphone will not open", got)
+	}
+	if strings.Contains(got, "Voy a leer") {
+		t.Fatalf("answer %q read something without asking", got)
+	}
+}
+
+// One candidate alone needs no question.
+func TestReadFromJWReadsWhenOnlyOneFits(t *testing.T) {
+	jwReadingServer(t, fakeWOLSite(t, nil))
+	got := readFromJW("que tal si sale a predicar los domingos", "", "")
+	if !strings.Contains(got, "Voy a leer") {
+		t.Fatalf("answer %q: with a single clear match it should just read", got)
 	}
 }

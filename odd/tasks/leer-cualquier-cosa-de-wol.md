@@ -61,6 +61,24 @@ S7 No abrir el microfono mientras el aparato lee (del log del aparato,
    el texto sino el estado: si el puente ya esta leyendo o reproduciendo
    algo suyo, no se abre el microfono.
 
+S8 Si hay varios candidatos, preguntar cual (decision del dueno el
+   2026-11-28, eligio "Que pregunte cual" sobre leer el mas probable o
+   dejarlo como estaba). Del log: pidio "la violencia" y no encontro nada
+   aunque el articulo existe, porque el selector exigia dos palabras del
+   titulo coincidentes y su frase traia una sola palabra util. Comprobado:
+   `pickWOLHit("la violencia")` rechazaba "La violencia. Pronto terminará".
+   - Un titulo corto produce candidatos.
+   - Lo unico que decide cual se lee es lo que el dueno nombro (publicacion,
+     año) o un titulo identico al que pidio. La semejanza del titulo NO
+     decide: "La violencia en el mundo" no es mejor respuesta que "La
+     violencia. Pronto terminará" por tener menos palabras.
+   - Entre candidatos igual de buenos se respeta el orden de wol, que es su
+     propia relevancia.
+   - Si ninguno destaca, el parlante pregunta nombrando el primero con su
+     publicacion ("Encontré varios con ese nombre. ¿Quieres X, de Y?"). Un
+     "sí" basta, porque el seguimiento devuelve esa pregunta al modelo como
+     historial y el titulo completo viaja con ella.
+
 S4 Decir lo que encontro. Antes de leer, el parlante dice en una frase que
    publicacion abrio. Si no encuentra nada, lo dice y no inventa. Las
    publicaciones y los años salen de lo que devuelve wol, nunca de la
@@ -99,6 +117,14 @@ T4 [S1] desplegar y leer el articulo del pedido — ruta inline.
     "buses":{"announcement":true}}`, y en el log
     `follow-up: not armed, the bridge is reading or playing something`, que es
     el arreglo de S7 evitando el corte.
+T8 [S8] preguntar cual cuando hay varios — ruta inline.
+    [x] hecho (2026-11-28). `wolTitleScore`, `wolDecisive`, `rankWOLHits`,
+    `wolAmbiguous`, `FindCandidates` y `Document`; `FindReading` queda como
+    el camino de una sola respuesta clara. RED: `undefined: rankWOLHits`.
+    Dos vueltas: la primera version ordenaba por semejanza de titulo y elegia
+    "La violencia en el mundo" sin que nadie lo pidiera; mi propia prueba
+    daba por bueno preferir un titulo, que tampoco tenia fundamento. Quedo
+    que solo decide lo que el dueno nombra.
 T6 [S7] no cortar la lectura con el microfono — ruta inline.
     [x] hecho (2026-11-28). `shouldFollowUp(reply, busy)` y `busySpeaking()`
     en `followup.go`, y el handler decide con ellas. RED:
@@ -209,3 +235,15 @@ L7 2026-11-28. Tercer intento: el aparato leyo el articulo. El log y el
    agrego un log con la consulta que de verdad se busco y cuantas palabras se
    quitaron. Sin desplegar todavia: el dueno estaba escuchando el articulo y
    reiniciar el puente le habria cortado la lectura.
+
+L8 2026-11-28. Cuarto intento del dueno, y el primero que sale entero: pidio
+   otro articulo ("la violencia", ¡Despertad! 1989) y el log muestra la
+   conversacion completa funcionando. El microfono se abrio cuando el puente
+   le pidio la publicacion y el año (el arreglo de S8 de voz-seguimiento) y
+   NO se abrio al empezar a leer (S7). El mezclador confirmo la lectura:
+   `{"state":"announcing","active":"announcement",...}`.
+   El defecto que quedo a la vista: "la violencia" no encontraba nada. De ahi
+   S8/T8, con la decision del dueno de preguntar en vez de adivinar.
+   Nota de trabajo: no se desplego mientras el aparato leia, porque reiniciar
+   el puente corta la lectura; se espero a que el mezclador quedara en
+   `idle`.

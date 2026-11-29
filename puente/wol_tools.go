@@ -367,15 +367,28 @@ func readFromJW(query, publication, year string) string {
 	}
 	ctx, cancel := wolCtx()
 	defer cancel()
-	r, hit, err := svc.JW.FindReading(ctx, query, publication, year)
+	found, err := svc.JW.FindCandidates(ctx, query, publication, year)
 	if err != nil {
 		logf("wol find %q (%s %s): %v", query, publication, year, err)
-		if hit.Doc != 0 {
-			return "Encontré " + hit.Title + " pero no pude abrirlo."
-		}
-		// A question with its marks, so the microphone opens on the rule and
-		// not on a heuristic about imperative sentences.
 		return "No encontré nada en jw.org con ese nombre. ¿De qué publicación y de qué año es?"
+	}
+	// Several could be it and nothing he said settles it: ask instead of
+	// guessing. The question names the first candidate with its publication,
+	// so a plain "sí" is enough: the follow-up hands this question back to
+	// the model as history, and the full title travels with it.
+	if wolAmbiguous(found, wolQuery(query), publication, year) {
+		best := found[0]
+		say := "Encontré varios con ese nombre. ¿Quieres " + best.Title
+		if src := wolSource(best.Ref); src != "" {
+			say += ", de " + src
+		}
+		return say + "?"
+	}
+	hit := found[0]
+	r, err := svc.JW.Document(ctx, hit)
+	if err != nil {
+		logf("wol document %d (%q): %v", hit.Doc, hit.Title, err)
+		return "Encontré " + hit.Title + " pero no pude abrirlo."
 	}
 	say := "Voy a leer " + r.Title
 	if src := wolSource(hit.Ref); src != "" {
@@ -383,3 +396,4 @@ func readFromJW(query, publication, year string) string {
 	}
 	return startReading(r, say+".", false)
 }
+

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -78,7 +79,11 @@ func wolTitleWords(s string) []string {
 	return out
 }
 
-func wolTitleMatch(title string, queryWords map[string]bool) (int, bool) {
+// wolTitleScore scores a title against the words the owner used. A title
+// that contains every word he said counts even when the title is longer than
+// what he said: he names articles by a few words ("la violencia"), and
+// demanding two matching words refused "La violencia. Pronto terminará".
+func wolTitleScore(title string, queryWords map[string]bool) (int, bool) {
 	titleWords := wolTitleWords(title)
 	if len(titleWords) == 0 {
 		return 0, false
@@ -89,50 +94,91 @@ func wolTitleMatch(title string, queryWords map[string]bool) (int, bool) {
 			matched++
 		}
 	}
-	if matched == 0 || (len(titleWords) > 2 && matched < 2) {
+	if matched == 0 {
 		return 0, false
 	}
 	score := matched * 100 / len(titleWords)
-	return score, score >= 50 || len(titleWords) <= 2
+	coversQuery := matched >= len(queryWords)
+	if !coversQuery && (score < 50 || (len(titleWords) > 2 && matched < 2)) {
+		return 0, false
+	}
+	return score, true
 }
 
-// pickWOLHit chooses the closest title match, using requested publication
-// details to distinguish otherwise similar results.
-func pickWOLHit(hits []wolHit, query, publication, year string) (wolHit, bool) {
+// wolDecisive scores only what can honestly decide which document to read
+// out loud: the publication and the year the owner named, and a title that is
+// exactly what he said. Title similarity is NOT decisive — "La violencia en
+// el mundo" is not a better answer than "La violencia. Pronto terminará" just
+// because it has fewer words.
+func wolDecisive(hit wolHit, query, publication, year string) int {
+	n := 0
+	ref := fold(hit.Ref)
+	if publication = fold(strings.TrimSpace(publication)); publication != "" && strings.Contains(ref, publication) {
+		n += 2
+	}
+	if year = fold(strings.TrimSpace(year)); year != "" && strings.Contains(ref, year) {
+		n += 2
+	}
+	if fold(hit.Title) == fold(query) {
+		n++
+	}
+	return n
+}
+
+// rankWOLHits returns the results that could be what the owner asked for,
+// best first: what he named decides, and title similarity only orders the
+// rest.
+func rankWOLHits(hits []wolHit, query, publication, year string) []wolHit {
 	queryWords := make(map[string]bool)
 	for _, word := range wolTitleWords(query) {
 		queryWords[word] = true
 	}
 	if len(queryWords) == 0 {
-		return wolHit{}, false
+		return nil
 	}
-	publication = fold(strings.TrimSpace(publication))
-	year = strings.TrimSpace(year)
-
-	best := wolHit{}
-	bestScore, tied := 0, false
+	type ranked struct {
+		hit      wolHit
+		decisive int
+	}
+	var out []ranked
 	for _, hit := range hits {
-		ref := fold(hit.Ref)
-		if publication != "" && !strings.Contains(ref, publication) {
+		if _, ok := wolTitleScore(hit.Title, queryWords); !ok {
 			continue
 		}
-		if year != "" && !strings.Contains(ref, fold(year)) {
-			continue
-		}
-		score, matches := wolTitleMatch(hit.Title, queryWords)
-		if !matches {
-			continue
-		}
-		if score > bestScore {
-			best, bestScore, tied = hit, score, false
-		} else if score == bestScore {
-			tied = true
-		}
+		out = append(out, ranked{hit, wolDecisive(hit, query, publication, year)})
 	}
-	if bestScore == 0 || tied {
+	// Only what he named reorders them. Among equals the order wol returned
+	// is kept: its own relevance is a better signal than any guess of mine,
+	// and a shorter title is not a better answer.
+	sort.SliceStable(out, func(i, j int) bool { return out[i].decisive > out[j].decisive })
+	hitsOut := make([]wolHit, len(out))
+	for i, r := range out {
+		hitsOut[i] = r.hit
+	}
+	return hitsOut
+}
+
+// wolAmbiguous reports whether the owner has to be asked which one. Several
+// candidates and nothing he said to separate them is a question, not a guess:
+// reading the wrong article out loud is the one thing this must never do.
+func wolAmbiguous(hits []wolHit, query, publication, year string) bool {
+	ranked := rankWOLHits(hits, query, publication, year)
+	if len(ranked) < 2 {
+		return false
+	}
+	return wolDecisive(ranked[0], query, publication, year) <=
+		wolDecisive(ranked[1], query, publication, year)
+}
+
+func pickWOLHit(hits []wolHit, query, publication, year string) (wolHit, bool) {
+	ranked := rankWOLHits(hits, query, publication, year)
+	if len(ranked) == 0 {
 		return wolHit{}, false
 	}
-	return best, true
+	if wolAmbiguous(hits, query, publication, year) {
+		return wolHit{}, false
+	}
+	return ranked[0], true
 }
 
 // ParseWOLDocument turns the text blocks in a wol document into speakable
@@ -220,10 +266,10 @@ func wolQuery(s string) string {
 // The search is the owner's own words: wol indexes the text, so its own
 // ranking does most of the work, and pickWOLHit only has to refuse the
 // results that merely cite what he asked for.
-func (j *JW) FindReading(ctx context.Context, query, publication, year string) (Reading, wolHit, error) {
+func (j *JW) FindCandidates(ctx context.Context, query, publication, year string) ([]wolHit, error) {
 	query = wolQuery(query)
 	if query == "" {
-		return Reading{}, wolHit{}, errors.New("wol: nothing to search for")
+		return nil, errors.New("wol: nothing to search for")
 	}
 	// The recognizer glues the start of a phrase ("¿Qué tal" came through as
 	// "quetal"), and one word that exists nowhere makes wol return nothing at
@@ -235,7 +281,7 @@ func (j *JW) FindReading(ctx context.Context, query, publication, year string) (
 	for attempt := 0; ; attempt++ {
 		page, err := j.get(ctx, j.WOLBase+"/es/wol/s/r4/lp-s?q="+url.QueryEscape(strings.Join(words, " ")))
 		if err != nil {
-			return Reading{}, wolHit{}, fmt.Errorf("wol search: %w", err)
+			return nil, fmt.Errorf("wol search: %w", err)
 		}
 		hits = ParseWOLSearch(string(page))
 		if len(hits) > 0 || attempt >= 2 || len(words) <= 3 {
@@ -251,28 +297,49 @@ func (j *JW) FindReading(ctx context.Context, query, publication, year string) (
 	}
 	// The publication and the year narrow the choice, they do not gate it.
 	// The recognizer mishears years ("dos mil once" came through as 2020), and
-	// a wrong one must not turn a title that is there into "nothing found":
-	// the spoken answer names the publication wol reported, so the owner
-	// hears which one was opened.
-	hit, ok := pickWOLHit(hits, query, publication, year)
-	if !ok && year != "" {
-		hit, ok = pickWOLHit(hits, query, publication, "")
+	// a wrong one must not turn a title that is there into nothing: the spoken
+	// answer names what wol reported, so the owner hears which one was opened.
+	ranked := rankWOLHits(hits, query, publication, year)
+	if len(ranked) == 0 && year != "" {
+		ranked = rankWOLHits(hits, query, publication, "")
 	}
-	if !ok && publication != "" {
-		hit, ok = pickWOLHit(hits, query, "", "")
+	if len(ranked) == 0 && publication != "" {
+		ranked = rankWOLHits(hits, query, "", "")
 	}
-	if !ok {
-		return Reading{}, wolHit{}, fmt.Errorf("wol: nothing found for %q", query)
+	if len(ranked) == 0 {
+		return nil, fmt.Errorf("wol: nothing found for %q", query)
 	}
+	return ranked, nil
+}
+
+// Document brings one wol document, ready to be spoken.
+func (j *JW) Document(ctx context.Context, hit wolHit) (Reading, error) {
 	doc, err := j.get(ctx, fmt.Sprintf("%s/es/wol/d/r4/lp-s/%d", j.WOLBase, hit.Doc))
 	if err != nil {
-		return Reading{}, hit, fmt.Errorf("wol document %d: %w", hit.Doc, err)
+		return Reading{}, fmt.Errorf("wol document %d: %w", hit.Doc, err)
 	}
 	r, err := ParseWOLDocument(string(doc))
 	if err != nil {
-		return Reading{}, hit, fmt.Errorf("wol document %d: %w", hit.Doc, err)
+		return Reading{}, fmt.Errorf("wol document %d: %w", hit.Doc, err)
 	}
-	return r, hit, nil
+	return r, nil
+}
+
+// FindReading is the whole thing for one clear answer: search, pick, fetch.
+// It refuses an ambiguous title, which the voice tool turns into a question.
+func (j *JW) FindReading(ctx context.Context, query, publication, year string) (Reading, wolHit, error) {
+	ranked, err := j.FindCandidates(ctx, query, publication, year)
+	if err != nil {
+		return Reading{}, wolHit{}, err
+	}
+	if wolAmbiguous(ranked, wolQuery(query), publication, year) {
+		return Reading{}, ranked[0], fmt.Errorf("wol: several documents match %q", query)
+	}
+	r, err := j.Document(ctx, ranked[0])
+	if err != nil {
+		return Reading{}, ranked[0], err
+	}
+	return r, ranked[0], nil
 }
 
 // wolSource turns the reference wol reports ("km 5/11 pág. 2 - Ministerio del
