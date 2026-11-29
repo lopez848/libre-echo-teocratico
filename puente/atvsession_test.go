@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -20,9 +21,10 @@ type fakeATVSession struct {
 	links chan string // app links received
 	pongs chan uint64 // ping responses received
 
-	features   uint64 // what this device claims to support
-	skipStart  bool   // never say the session is ready
-	dropOnPing bool   // hang up instead of being answered
+	opened     atomic.Int32 // sessions this device accepted
+	features   uint64       // what this device claims to support
+	skipStart  bool         // never say the session is ready
+	dropOnPing bool         // hang up instead of being answered
 }
 
 func newFakeATVSession(t *testing.T) *fakeATVSession {
@@ -60,6 +62,7 @@ func (f *fakeATVSession) addr() string { return f.ln.Addr().String() }
 
 func (f *fakeATVSession) handle(c *tls.Conn) {
 	defer c.Close()
+	f.opened.Add(1)
 	if err := c.Handshake(); err != nil {
 		return
 	}

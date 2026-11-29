@@ -12,13 +12,23 @@ import (
 	"time"
 )
 
-// TV names one controllable television: an Android TV that takes ADB
-// (TCL or Google TV, Fire TV).
+// TV names one controllable television.
+//
+// Transport says how to reach it. An empty transport means ADB, which is
+// every TV that existed before and the only one that can list or stop apps.
+// "remote" is the Android TV Remote protocol, for a device like the
+// Chromecast whose firmware refuses ADB: there an app is named by a link,
+// not by a package, which is what Links carries.
 type TV struct {
-	Name string `json:"name"` // spoken name, e.g. "Sala"
-	Host string `json:"host"` // IP address or host:port (default port 5555)
-	Apps map[string]string `json:",omitempty"` // app overrides by fold name
+	Name      string            `json:"name"`                // spoken name, e.g. "Sala"
+	Host      string            `json:"host"`                // IP address or host:port
+	Transport string            `json:"transport,omitempty"` // "" or "adb", or "remote"
+	Apps      map[string]string `json:",omitempty"`          // ADB: package by fold name
+	Links     map[string]string `json:"links,omitempty"`     // remote: app link by fold name
 }
+
+// usesRemote reports whether this TV is driven by the Remote protocol.
+func (tv TV) usesRemote() bool { return fold(tv.Transport) == "remote" }
 
 // tvConn is a connection the bridge keeps open for one TV, with the moment
 // it was last used so an abandoned one is not trusted.
@@ -46,6 +56,12 @@ type TVs struct {
 	mu    sync.Mutex
 	open  map[string]*tvConn
 	locks map[string]*sync.Mutex
+
+	// sessions holds the live Remote protocol session of each TV that uses
+	// it. That connection is not idle machinery like the ADB one: the device
+	// pings over it and drops a client that stops answering, so it is kept
+	// open and only replaced once the TV has let it go.
+	sessions map[string]*atvSession
 }
 
 // loadTVs reads the TVs file; a missing file disables the feature and an
@@ -197,9 +213,14 @@ func (t *TVs) closeAll() {
 	t.mu.Lock()
 	kept := t.open
 	t.open = nil
+	live := t.sessions
+	t.sessions = nil
 	t.mu.Unlock()
 	for _, c := range kept {
 		_ = c.conn.Close()
+	}
+	for _, s := range live {
+		s.Close()
 	}
 }
 
@@ -244,21 +265,21 @@ func (t *TVs) shell(c *adbConn, command string) (string, error) {
 
 // tvKeys maps spoken key names to Android key events.
 var tvKeys = map[string]string{
-	"home":      "KEYCODE_HOME",
-	"atras":     "KEYCODE_BACK",
-	"arriba":    "KEYCODE_DPAD_UP",
-	"abajo":     "KEYCODE_DPAD_DOWN",
-	"izquierda": "KEYCODE_DPAD_LEFT",
-	"derecha":   "KEYCODE_DPAD_RIGHT",
-	"ok":        "KEYCODE_DPAD_CENTER",
-	"menu":      "KEYCODE_MENU",
+	"home":       "KEYCODE_HOME",
+	"atras":      "KEYCODE_BACK",
+	"arriba":     "KEYCODE_DPAD_UP",
+	"abajo":      "KEYCODE_DPAD_DOWN",
+	"izquierda":  "KEYCODE_DPAD_LEFT",
+	"derecha":    "KEYCODE_DPAD_RIGHT",
+	"ok":         "KEYCODE_DPAD_CENTER",
+	"menu":       "KEYCODE_MENU",
 	"reproducir": "KEYCODE_MEDIA_PLAY",
-	"pausa":     "KEYCODE_MEDIA_PAUSE",
-	"siguiente": "KEYCODE_MEDIA_NEXT",
-	"anterior":  "KEYCODE_MEDIA_PREVIOUS",
-	"silenciar": "KEYCODE_VOLUME_MUTE",
-	"prender":   "KEYCODE_WAKEUP",
-	"apagar":    "KEYCODE_SLEEP",
+	"pausa":      "KEYCODE_MEDIA_PAUSE",
+	"siguiente":  "KEYCODE_MEDIA_NEXT",
+	"anterior":   "KEYCODE_MEDIA_PREVIOUS",
+	"silenciar":  "KEYCODE_VOLUME_MUTE",
+	"prender":    "KEYCODE_WAKEUP",
+	"apagar":     "KEYCODE_SLEEP",
 }
 
 // tvApps maps Spanish app names to Android TV packages.
@@ -314,11 +335,6 @@ func (t *TVs) resolveApp(tv TV, app string) (string, error) {
 	}
 }
 
-// tvActionHelp is the spoken answer explaining what the TV tools do.
-var tvHelp = `Los TV se controlan por voz: abrí o cerrá aplicaciones, pausá o ` +
-	`reanudad el video, movete por el menú, subí y bajá el volumen, ` +
-	`prendé o apagá la pantalla. Por ejemplo, "poné Netflix en el TV" o "pausá el TV".`
-
 // tvControl runs the spoken tv command and answers in neutral Spanish.
 // action: abrir or cerrar an app (app), tecla sends a key (key), volumen
 // moves or mutes (volume, steps). tv names one TV; empty picks it when
@@ -337,6 +353,9 @@ func tvControl(action, tv, app, key, volume string, steps int) string {
 		default:
 			return "¿En cuál TV? Tengo configurado " + joinES(names) + "."
 		}
+	}
+	if name.usesRemote() {
+		return tvControlRemote(name, action, app, key, volume, steps)
 	}
 	if _, err := svc.TVs.run(name, "true"); err != nil {
 		return spokenReachable(err, name.Name)

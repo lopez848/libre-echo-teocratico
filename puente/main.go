@@ -81,6 +81,8 @@ func main() {
 	thermoFile := flag.String("thermostat", "/data/libreecho/local/thermostat.json", "HomeKit pairing of the thermostat (mode 600)")
 	tvFile := flag.String("tv", "/data/libreecho/local/puente-tvs.json", "JSON list of TVs the bridge may control over ADB")
 	tvDir := flag.String("tv-keys", "/data/libreecho/local", "directory holding the adbkey the bridge presents to TVs")
+	tvPair := flag.String("tv-pair", "", "pair with the Android TV at this address over the Remote protocol, then exit; the TV shows a 6 character code")
+	tvPairCode := flag.String("tv-pair-code", "", "with -tv-pair, read the code the TV shows from this file instead of stdin, waiting until it appears")
 	hapPair := flag.String("hap-pair", "", "pair with the HomeKit thermostat at host:port, reading its 8-digit setup code from stdin, then exit")
 	flag.Parse()
 	if *hapPair != "" {
@@ -111,6 +113,13 @@ func main() {
 	if tvs != nil {
 		tvs.KeyDir = *tvDir
 		svc.TVs = tvs
+	}
+	if *tvPair != "" {
+		if err := runTVPair(*tvPair, *tvDir, *tvPairCode); err != nil {
+			log.SetOutput(os.Stderr)
+			log.Fatalf("tv-pair: %v", err)
+		}
+		return
 	}
 	if *ttsTest != "" {
 		r := &Riva{URL: "https://grpc.nvcf.nvidia.com/nvidia.riva.tts.RivaSpeechSynthesis/Synthesize",
