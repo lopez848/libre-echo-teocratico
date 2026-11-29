@@ -1,0 +1,100 @@
+# Leer cualquier cosa de wol.jw.org
+
+Objetivo: que el dueno pida por voz cualquier articulo o publicacion de
+jw.org o wol.jw.org y el parlante lo encuentre y lo lea, sin que haya que
+programar cada publicacion por separado.
+Rama `feat/tv-control`. Entrega `ask-on-risk`. Pruebas: `GOTOOLCHAIN=local
+~/.local/share/go-echo/go1.27.4/bin/go test ./...` dentro de `puente/`.
+
+## Specs
+
+S1 El pedido del dueno, verbatim (2026-11-28):
+   "quiero que me lea un articulo del ministerio del reino del 2011 llamado,
+   Que tal si sale a predicar los domingos? y no sabe q hacer quiero q puede
+   prepruducir o leer cualquier cosa de las web jw.org o wol.jw.org"
+
+S2 Buscar. El puente busca en wol con lo que el dueno diga, tal cual, y
+   elige el documento. El buscador es
+   `GET https://wol.jw.org/es/wol/s/r4/lp-s?q=<texto>` y sus resultados
+   vienen en el HTML, cada uno con su enlace `/es/wol/d/r4/lp-s/<id>`
+   (comprobado el 2026-11-28 con el articulo del pedido: la busqueda
+   devolvio 202011161, 202011166 y 202011361).
+   - El documento que se lee es el del articulo, no el que lo menciona: de
+     esos tres, 202011166 es "¿Qué tal si sale a predicar los domingos?" y
+     los otros dos son programas de semana que lo citan. El titulo del
+     resultado tiene que parecerse a lo pedido.
+   - Si el dueno nombra la publicacion o el año ("del ministerio del reino
+     del 2011"), eso desempata.
+
+S3 Leer. Un documento cualquiera de wol se lee por sus parrafos en orden,
+   con su titulo primero. No hace falta la logica de preguntas del articulo
+   de estudio: el articulo del pedido ya trae las preguntas dentro del
+   texto ("1. ¿Qué nos enseña lo que hicieron Pablo y sus compañeros en
+   Filipos?"). Se reusa el `Reader` que ya existe, con lo que siguen
+   funcionando "sigue leyendo", "lee el párrafo N" y el corte por voz.
+
+S4 Decir lo que encontro. Antes de leer, el parlante dice en una frase que
+   publicacion abrio. Si no encuentra nada, lo dice y no inventa. Las
+   publicaciones y los años salen de lo que devuelve wol, nunca de la
+   memoria del modelo.
+
+## Tasks
+
+T1 [S2] buscar en wol y elegir el documento — ruta delegada (Codex,
+    gpt-6-luna esfuerzo maximo; el dueno pidio usar Codex).
+    [x] hecho. `puente/wolfind.go`: `wolHit`, `ParseWOLSearch`, `pickWOLHit`.
+    RED: las pruebas no compilaban (`undefined: ParseWOLSearch`). GREEN: las
+    5 pruebas que yo habia escrito pasan sin tocarlas, incluida la que exige
+    elegir el articulo (202011166) y no los programas que lo citan.
+T2 [S3] leer un documento cualquiera de wol — ruta delegada (Codex) mas una
+    correccion mia.
+    [x] hecho. `ParseWOLDocument` en el mismo archivo, reusando `reElem`,
+    `articleBody`, `spoken` y `trimCitations` de `wol.go`.
+    Defecto que encontre al verificar: descartaba los `<p class="qu">`, o
+    sea las 4 preguntas impresas del articulo, que son la mitad de un
+    articulo de preguntas y respuestas. El puente ya resolvia esto para La
+    Atalaya (`ParseStudyArticle` lee la pregunta antes de su parrafo).
+    Corregido con una prueba RED propia; ahora la pieza 1 empieza
+    "Párrafo 1. Pregunta: ¿Qué nos enseña lo que hicieron Pablo…" y sigue con
+    el parrafo.
+T3 [S2 S4] la herramienta de voz y su cableado — ruta inline.
+T4 [S1] desplegar y leer el articulo del pedido — ruta inline.
+
+## Log
+
+L1 2026-11-28, el pedido del dueno, verbatim:
+   "quiero que me lea un articulo del ministerio del reino del 2011 llamado,
+   Que tal si sale a predicar los domingos? y no sabe q hacer quiero q puede
+   prepruducir o leer cualquier cosa de las web jw.org o wol.jw.org"
+
+L2 2026-11-28. Lo que ya existia y lo que falta. El puente solo sabe leer
+   cuatro cosas concretas (`read_watchtower`, `read_workbook`,
+   `read_book_study`, `read_weekly_bible_reading`, mas `read_bible`), cada
+   una con su propio camino a wol. No habia forma de buscar por nombre.
+   Lo que si existe y se reusa: `/es/wol/d/r4/lp-s/<id>` para traer un
+   documento, `ParseBookChapter` y `ParseStudyArticle` para convertirlo en
+   `Reading`, y el `Reader` para hablarlo por piezas.
+   Comprobado antes de escribir codigo: el indice local del MCP confirma el
+   articulo (`km_S_201105/3`, Nuestro Ministerio del Reino de mayo de 2011),
+   la busqueda de wol lo encuentra y el documento 202011166 es el articulo
+   mismo. Los HTML reales quedaron como fixtures en `puente/testdata/`.
+
+L3 2026-11-28. El dueno pidio "usa a codex" y despues "que dice codex".
+   Codex no habia arrancado: fallo en seco con
+   `The 'gpt-6.1-sol' model is not supported when using Codex with a ChatGPT
+   account.` Probados uno por uno, solo `gpt-6-luna` funciona; `gpt-6.1-sol`,
+   `gpt-6-astra` y `gpt-6-terra` dan el mismo rechazo, y esos cuatro son los
+   unicos nombres que aparecen en la configuracion de Codex. La tabla del
+   skill `codex-delegate` recomienda sol y astra, asi que esta equivocada
+   para esta cuenta.
+   Error propio del mismo incidente: mi vigilancia esperaba que el nodo
+   pasara a IDLE, asi que un nodo que nunca arranco se veia igual que uno
+   trabajando. El fallo solo estaba en su panel.
+   Con Luna se recorto el encargo a T1 y T2 (parsing puro, con fixtures y
+   pruebas escritas antes) y T3 se quedo conmigo.
+   Verificado por mi, no por su informe: fixtures intactos byte a byte, mis
+   aserciones intactas, nada mas tocado en el arbol, suite completa 19,5 s,
+   `vet` limpio, y sobre todo la lectura impresa pieza por pieza, que es lo
+   que descubrio el defecto de las preguntas. Borre su test de depuracion
+   mio y sus rutas temporales (`/tmp/libreecho-gocache.*`,
+   `/tmp/libreecho-wol-fixture-backup.*`).
