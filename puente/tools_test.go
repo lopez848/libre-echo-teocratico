@@ -282,3 +282,97 @@ func TestSSESplitsLongRepliesIntoSmallEvents(t *testing.T) {
 		t.Fatalf("events=%d reassembled ok=%v", events, got.String() == Speakable(long))
 	}
 }
+
+// The model sometimes writes the call as prose instead of emitting it, and
+// the owner heard the speaker say «read_jw con query=...» out loud. A call
+// written that way must be executed, not spoken.
+func TestTextToolCallWrittenAsProse(t *testing.T) {
+	cases := map[string]string{
+		`read_jw con query="ideas para superar la soledad"`:                       `read_jw|{"query":"ideas para superar la soledad"}`,
+		`read_jw query="Centrarse en los demás"`:                                  `read_jw|{"query":"Centrarse en los demás"}`,
+		`read_jw con query="Qué es el asma" y publication="Despertad" year="1990"`: `read_jw|{"publication":"Despertad","query":"Qué es el asma","year":"1990"}`,
+		`read_jw con query=“Centrarse en los demás”`:                              `read_jw|{"query":"Centrarse en los demás"}`,
+		`set_volume con level=30`:                                                 `set_volume|{"level":"30"}`,
+	}
+	for in, want := range cases {
+		n, a, ok := textToolCall(in)
+		if !ok || n+"|"+a != want {
+			t.Errorf("textToolCall(%q)=%q,%q,%v want %q", in, n, a, ok, want)
+		}
+	}
+	for _, in := range []string{
+		"Ese artículo se llama así porque habla de la soledad.",
+		"read_jw no encontró nada con ese nombre.",
+		"unknown_tool con query=\"x\"",
+	} {
+		if n, a, ok := textToolCall(in); ok {
+			t.Errorf("%q must not be a tool call, got %q %q", in, n, a)
+		}
+	}
+}
+
+// TestTextToolCallWrittenLikeCode covers the form the owner heard on
+// 2026-11-29: the model wrote the call the way code looks, with parentheses
+// around named arguments, and the speaker read it out loud.
+func TestTextToolCallWrittenLikeCode(t *testing.T) {
+	for _, tc := range []struct {
+		said string
+		want string
+	}{
+		{
+			`read_jw(query="Qué hacer cuando la soledad duele", publication="La Atalaya")`,
+			`{"publication":"La Atalaya","query":"Qué hacer cuando la soledad duele"}`,
+		},
+		{
+			`read_jw(query="Tras la huella de los incas")`,
+			`{"query":"Tras la huella de los incas"}`,
+		},
+		{
+			`read_jw(query='Hacer buenos amigos', year=2026).`,
+			`{"query":"Hacer buenos amigos","year":"2026"}`,
+		},
+	} {
+		name, args, ok := textToolCall(tc.said)
+		if !ok {
+			t.Fatalf("textToolCall(%q) did not recognize a call", tc.said)
+		}
+		if name != "read_jw" {
+			t.Errorf("textToolCall(%q) name = %q, want read_jw", tc.said, name)
+		}
+		if args != tc.want {
+			t.Errorf("textToolCall(%q) args = %q, want %q", tc.said, args, tc.want)
+		}
+	}
+}
+
+// TestAToolCallThatDoesNotParseIsNeverSpoken closes the hole every parser fix
+// so far left open: widening what parses never stopped an UNPARSED tool call
+// from reaching the speaker. The owner heard one twice. A reply shaped like a
+// call is never an answer, so the bridge asks instead of reading it aloud.
+func TestAToolCallThatDoesNotParseIsNeverSpoken(t *testing.T) {
+	for _, said := range []string{
+		`read_jw(query="Qué hacer cuando la soledad duele"`,
+		`read_jw con query=`,
+		`set_timer(minutes=`,
+		`Voy a usar read_jw(query="algo", publication=)`,
+	} {
+		if _, _, ok := textToolCall(said); ok {
+			t.Fatalf("textToolCall(%q) parsed; this test is for the ones that do not", said)
+		}
+		if !looksLikeToolCall(said) {
+			t.Errorf("looksLikeToolCall(%q) = false, want true: it would be spoken", said)
+		}
+	}
+	// Ordinary speech must still be spoken, including a sentence that merely
+	// mentions reading or an equals sign.
+	for _, said := range []string{
+		"Voy a leer Tras las huellas de los incas, de Despertad.",
+		"No encontré nada en jw.org con ese nombre.",
+		"La respuesta es que dos más dos = cuatro.",
+		"Listo.",
+	} {
+		if looksLikeToolCall(said) {
+			t.Errorf("looksLikeToolCall(%q) = true, want false: it would be swallowed", said)
+		}
+	}
+}

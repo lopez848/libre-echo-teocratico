@@ -21,6 +21,12 @@ type JW struct {
 	WOLBase  string // https://wol.jw.org
 	Mediator string // https://b.jw-cdn.org/apis/mediator/v1
 	PubMedia string // https://b.jw-cdn.org/apis/pub-media/GETPUBMEDIALINKS
+	// SearchAPI is jw.org's own search, tried before wol's HTML because it
+	// ranks by relevance instead of needing every word. Empty leaves only
+	// the wol ladder.
+	SearchAPI string // https://b.jw-cdn.org/apis/search/results
+	TokenURL  string // https://b.jw-cdn.org/tokens/jworg.jwt
+	auth      jwAuth // the anonymous token, kept between searches
 }
 
 func (j *JW) get(ctx context.Context, url string) ([]byte, error) {
