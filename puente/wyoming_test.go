@@ -140,3 +140,29 @@ func TestLocalTTSUsesSmallRequestIDs(t *testing.T) {
 		}
 	}
 }
+
+// TestNoPieceIsOnlyPunctuation covers the failure the owner heard on
+// 2026-11-29 as TWO VOICES: riva refuses a piece with no words in it
+// ("Invalid text, only punctuation"), the bridge falls back to the local
+// Piper voice for that piece alone, and the reading changes voice mid
+// sentence. The titles are the source: they carry their own ¿? and ¡!, so a
+// cut can leave a piece holding nothing but marks.
+func TestNoPieceIsOnlyPunctuation(t *testing.T) {
+	said := []string{
+		"Voy a leer ¿Qué está pasando con el respeto?, de ¡DESPERTAD!.",
+		"Voy a leer ¿Qué está pasando con el respeto por los demás?, de ¡DESPERTAD!. Son 12 párrafos.",
+		"Encontré varios; los dos más parecidos son ¿Qué está pasando con el respeto?, de ¡DESPERTAD!, y ¿Qué está pasando con el respeto por la familia?, de ¡DESPERTAD!. ¿Cuál quieres?",
+		"Voy a leer ¡Disfrute de la vida para siempre!. ¿Seguimos?",
+		"¿Así? ¡! . ¿?",
+		// A long paragraph takes the second cut, at ", " or at a space, and
+		// that path must keep the invariant too.
+		"Primero, " + strings.Repeat("una frase larga que sigue y sigue, ", 12) + "¿y al final? ¡!",
+	}
+	for _, s := range said {
+		for i, piece := range SplitSentences(s, 200) {
+			if !hasSpeech(piece) {
+				t.Errorf("piece %d of %q is only punctuation: %q", i, s, piece)
+			}
+		}
+	}
+}

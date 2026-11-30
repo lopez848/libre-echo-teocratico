@@ -203,6 +203,14 @@ S21 Usar la busqueda propia de jw.org antes que el HTML de wol ("implementemos
    buena relevancia no pueda hacer que lea un documento que no sostiene nada
    de lo que dijo.
 
+S22 Nunca mandar a la voz un trozo sin palabras (el dueño lo oyo como DOS
+   VOCES, 2026-11-29). riva rechaza un trozo que es solo puntuacion
+   ("Invalid text, only punctuation") y el respaldo entonces habla TODO el
+   resto con la voz local (`wyoming.go`, `rest := strings.Join(parts[n:],
+   " ")`), asi que un unico trozo malo cambia la voz hasta el final de la
+   lectura. Los titulos son el origen: traen sus propios ¿? y ¡!, y un corte
+   puede dejar un trozo con solo marcas.
+
 S4 Decir lo que encontro. Antes de leer, el parlante dice en una frase que
    publicacion abrio. Si no encuentra nada, lo dice y no inventa. Las
    publicaciones y los años salen de lo que devuelve wol, nunca de la
@@ -395,6 +403,20 @@ T21 [S21] busqueda de jw.org con token anonimo y respaldo en wol — ruta
     una palabra mal oida sigue sin producir una lectura equivocada. Las tres
     pruebas en vivo de wol siguen en verde. `go vet` limpio,
     `go test -race ./...` en verde (24.2 s), desplegado y `running=installed`.
+
+T22 [S22] ningun trozo sin palabras sale del divisor — ruta inline.
+    [x] hecho (2026-11-29). `hasSpeech` en `wyoming.go`, aplicado en la
+    recogida de frases y, sobre todo, como invariante en la UNICA salida de
+    `SplitSentences`, que es por donde pasa todo lo que se sintetiza
+    (`wyoming.go:154`, `longreply.go:21`, `reader.go:195`, `main.go:331`).
+    RED: el caso "¿Asi? ¡! . ¿?" producia los trozos "¡!", "." y "¿?".
+    GREEN: `TestNoPieceIsOnlyPunctuation`, con las frases reales del aparato
+    y un parrafo largo que toma el segundo corte. `go vet` limpio,
+    `go test -race ./...` en verde (24.7 s), desplegado y
+    `running=installed`.
+    Ademas la pregunta ofrecida se registra con 200 caracteres en vez de 60:
+    a 60 se cortaba donde se nombra el articulo, y el dueño pregunto por una
+    "Atalaya 2004" que no se podia rastrear en el log.
 
 ## Log
 
@@ -633,3 +655,26 @@ L17 2026-11-29. "dile a opencode donde se equivoco para q trabaje en eso" y
    (dos de los cinco fuimos bloqueados por el clasificador al mandar la
    cabecera `Authorization`) y autorizar una medicion de amplitud del
    micrófono, que graba su casa.
+
+L18 2026-11-29. "ya funciona, revisa los logs, oye mia no funciona, ligo 2
+   voces? sale un mensaje q dice atalaya 2004 no se porq".
+   - La API de jw.org funciono en el aparato por primera vez:
+     `jw search: "lo que esta pasando con el respeto", 18 results, 5
+     candidates` y leyo "¿Que esta pasando con el respeto?" de ¡DESPERTAD!
+   - Las dos voces: S22/T22.
+   - "Oye Mia" no funciona porque la carpeta
+     `/data/libreecho/wakeword-models/oye_mia/` contiene UN solo archivo y es
+     `alexa_v0.1.onnx`: no hay modelo de "Oye Mia" en el aparato, el
+     "segundo detector" es Alexa otra vez.
+   - La "Atalaya 2004" no se pudo rastrear: el log cortaba la frase ofrecida
+     a 60 caracteres. Subido a 200 para la proxima vez.
+   - INCIDENTE CAUSADO POR MI, antes de esto: corri `tinycap` a mano para
+     medir la ganancia del microfono y mate un `tinycap` creyendolo mio. Era
+     el hijo de captura de `libreecho-micd` (`--capture-bin /sbin/tinycap`).
+     Eso dejo `libreecho-waked` en `stopped` sin su socket, y el aparato dejo
+     de responder al boton de accion, parpadeando tres veces en amarillo.
+     Arreglado con `/etc/init.d/libreecho-waked.init start`. Nunca correr ni
+     matar un `tinycap` en este aparato.
+   - SEGUNDO ERROR MIO: reinicie el puente mientras el mezclador decia
+     `"state":"announcing"`, cortandole una frase. La comprobacion del estado
+     era informativa y no frenaba el despliegue; tiene que ser una condicion.

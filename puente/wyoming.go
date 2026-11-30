@@ -1,6 +1,7 @@
 package main
 
 import (
+	"unicode"
 	"bufio"
 	"context"
 	"encoding/json"
@@ -248,6 +249,21 @@ func (l *LocalTTS) Speak(text string) error {
 
 // SplitSentences groups sentences into chunks of at most max runes
 // (a single longer sentence is split at commas or spaces).
+// hasSpeech reports whether there is anything to say in this text. riva
+// refuses a request with no words in it ("Invalid text, only punctuation"),
+// the bridge then falls back to the local voice for that piece alone, and the
+// owner hears the reading change voice mid sentence (2026-11-29). Titles are
+// where these pieces come from: they carry their own ¿? and ¡!, so a cut can
+// leave nothing but marks.
+func hasSpeech(text string) bool {
+	for _, r := range text {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return true
+		}
+	}
+	return false
+}
+
 func SplitSentences(text string, max int) []string {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -258,12 +274,14 @@ func SplitSentences(text string, max int) []string {
 	r := []rune(text)
 	for i, c := range r {
 		if (c == '.' || c == '?' || c == '!' || c == ';') && (i+1 == len(r) || r[i+1] == ' ') {
-			sentences = append(sentences, strings.TrimSpace(string(r[start:i+1])))
+			if piece := strings.TrimSpace(string(r[start : i+1])); hasSpeech(piece) {
+				sentences = append(sentences, piece)
+			}
 			start = i + 1
 		}
 	}
 	if start < len(r) {
-		if tail := strings.TrimSpace(string(r[start:])); tail != "" {
+		if tail := strings.TrimSpace(string(r[start:])); hasSpeech(tail) {
 			sentences = append(sentences, tail)
 		}
 	}
@@ -298,5 +316,15 @@ func SplitSentences(text string, max int) []string {
 		}
 	}
 	flush()
-	return out
+	// The invariant, guarded at the one exit instead of at each cut: nothing
+	// without a word in it ever leaves here. riva refuses such a piece, and
+	// the fallback then speaks ALL the rest in the local voice, so a single
+	// bad piece changes the voice for the remainder of a reading.
+	kept := out[:0]
+	for _, piece := range out {
+		if hasSpeech(piece) {
+			kept = append(kept, piece)
+		}
+	}
+	return kept
 }

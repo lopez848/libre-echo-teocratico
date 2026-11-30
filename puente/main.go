@@ -419,7 +419,10 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 			s.pending.heard()
 			s.pending.remember(stripWake(strings.TrimSpace(lastUser(in.Messages))), reply)
 			s.startFollow()
-			logf("follow-up: armed, the bridge asked %q", shorten(reply, 60))
+			// 200, not 60: at 60 the question was cut exactly where the article
+		// it offered is named, so the owner asking "why does it say Atalaya
+		// 2004?" could not be answered from the log (2026-11-29).
+		logf("follow-up: armed, the bridge asked %q", shorten(reply, 200))
 		}
 	}
 	// After a quick question or a false wake word, go back to the reading,
