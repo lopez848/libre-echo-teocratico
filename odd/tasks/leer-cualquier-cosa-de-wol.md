@@ -216,6 +216,24 @@ S4 Decir lo que encontro. Antes de leer, el parlante dice en una frase que
    publicaciones y los años salen de lo que devuelve wol, nunca de la
    memoria del modelo.
 
+S23 El titulo que el dueno dijo manda sobre la version del modelo (de las
+   cinco investigaciones del 2026-11-29, el arreglo que todas pusieron
+   primero). Cuando su frase marca un titulo ("llamado X", "que se llama X",
+   "titulado X"), se busca con SUS palabras. El titulo acaba donde acaba su
+   propia pregunta: pidio uno "llamado, Que tal si sale a predicar los
+   domingos? y no sabe q hacer", y lo que sigue al signo de cierre es suyo,
+   no de la revista. Un titulo de una sola palabra se rechaza, por lo mismo
+   que S18: una palabra que llena un titulo entero es coincidencia.
+   Comprobado antes de escribirlo: dar mas palabras suyas NO puede empeorar
+   el filtro, porque `wolTitleScore` mide cuantas palabras DEL TITULO estan
+   en la consulta, asi que `matched` solo puede crecer.
+
+S24 El nombre de la publicacion mal oido se corrige (log del aparato,
+   2026-11-29: `jw search: "misterio del reino", 18 results, 0 candidates`
+   cuando habia pedido Nuestro Ministerio del Reino). Se corrigen FRASES
+   medidas, nunca la palabra sola: "el misterio sagrado" tiene que seguir
+   buscandose tal cual.
+
 ## Tasks
 
 T1 [S2] buscar en wol y elegir el documento — ruta delegada (Codex,
@@ -417,6 +435,32 @@ T22 [S22] ningun trozo sin palabras sale del divisor — ruta inline.
     Ademas la pregunta ofrecida se registra con 200 caracteres en vez de 60:
     a 60 se cortaba donde se nombra el articulo, y el dueño pregunto por una
     "Atalaya 2004" que no se podia rastrear en el log.
+
+T23 [S23 S24] sus palabras antes que las del modelo — ruta inline.
+    [x] hecho (2026-12-01). `puente/jwask.go`: `titleSaid` saca el titulo de
+    su frase por marcadores ("llamado", "que se llama", "titulado"),
+    cortandolo en su propio signo de cierre y rechazando un titulo de una
+    palabra; `fixMisheard` corrige frases medidas de nombres de publicacion;
+    `askedFor` las compone y es lo que `readFromJW` usa antes de buscar. La
+    frase del turno viaja en `said`, puesta en `answer` con mutex, porque la
+    lectura corre en otra goroutine.
+    RED observado: `TestAskedForUsesTheTitleHeSaid` con `askedFor` como paso
+    directo fallaba 4 de 6 casos (`query = "predicar los domingos", want
+    "Que tal si sale a predicar los domingos?"`; `publication = "Misterio del
+    Reino"` sin corregir), y los dos casos que NO deben cambiar nada ya
+    pasaban.
+    GREEN: los 6 mas `TestAskedForKeepsARealMystery`. `go vet` limpio,
+    `go test ./...` en verde (34.4 s) y `go test -race ./...` en verde
+    (60.2 s). SIN commit, SIN desplegar y SIN probar en vivo: el commit se
+    denego y el aparato esta fuera de la red.
+    Riesgo declarado, no cubierto por pruebas: si su frase pone la
+    publicacion o el año DESPUES del titulo y sin signo de cierre ("llamado
+    la violencia pronto terminara en la atalaya de 2016"), esas palabras
+    entran en la consulta. Para la API de jw.org da igual o ayuda, pero la
+    escalera de wol (el respaldo cuando la API no esta) exige todas las
+    palabras y solo quita la primera en cada paso, asi que ahi puede quedarse
+    sin resultados. Se decide con el log del proximo intento en vivo, no
+    adivinando un recorte.
 
 ## Log
 
@@ -662,10 +706,14 @@ L18 2026-11-29. "ya funciona, revisa los logs, oye mia no funciona, ligo 2
      `jw search: "lo que esta pasando con el respeto", 18 results, 5
      candidates` y leyo "¿Que esta pasando con el respeto?" de ¡DESPERTAD!
    - Las dos voces: S22/T22.
-   - "Oye Mia" no funciona porque la carpeta
-     `/data/libreecho/wakeword-models/oye_mia/` contiene UN solo archivo y es
-     `alexa_v0.1.onnx`: no hay modelo de "Oye Mia" en el aparato, el
-     "segundo detector" es Alexa otra vez.
+   - "Oye Mia" no funciona. ESTA CONCLUSION FUE CORREGIDA EL 2026-11-30, ver
+     L4 de odd/tasks/oye-mia-wakeword.md: deduje del NOMBRE del archivo que
+     dentro estaba Alexa, y ese nombre lo exige la plataforma
+     (`libreecho-waked.init`: "Only the folder's alexa_v0.1.onnx is used").
+     El archivo del aparato pesa 859 KB, que es el modelo entrenado aqui
+     (859383 bytes); el de Alexa pesa 854246. El modelo SI estaba instalado y
+     cargado; la causa real es que no reconoce la frase dicha rapido ni pegada
+     al mandato.
    - La "Atalaya 2004" no se pudo rastrear: el log cortaba la frase ofrecida
      a 60 caracteres. Subido a 200 para la proxima vez.
    - INCIDENTE CAUSADO POR MI, antes de esto: corri `tinycap` a mano para

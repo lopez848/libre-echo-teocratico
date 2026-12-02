@@ -606,6 +606,12 @@ func readFromJW(query, publication, year string) string {
 	if svc.JW == nil {
 		return "Todavía no puedo buscar en jw.org."
 	}
+	// His own words first: the model paraphrases the title and the recognizer
+	// mishears the publication, and both are already in his sentence.
+	if q, p, y := askedFor(saidThisTurn(), query, publication, year); q != query || p != publication {
+		logf("wol asked for %q (%s), the model had said %q (%s)", q, p, query, publication)
+		query, publication, year = q, p, y
+	}
 	if strings.TrimSpace(query) == "" {
 		return "Dime el nombre del artículo o del capítulo que quieres que lea."
 	}

@@ -455,6 +455,7 @@ func (s *server) answer(ctx context.Context, in inbound, auth string) string {
 		return "No te escuché bien."
 	}
 	setLastUser(in.Messages, user)
+	setSaidThisTurn(user)
 	if stopWords[fold(user)] {
 		svc.Reader.Forget() // "para" ends the reading for good
 		svc.Light.StopEffect()
