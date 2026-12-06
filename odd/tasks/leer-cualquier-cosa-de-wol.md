@@ -726,3 +726,24 @@ L18 2026-11-29. "ya funciona, revisa los logs, oye mia no funciona, ligo 2
    - SEGUNDO ERROR MIO: reinicie el puente mientras el mezclador decia
      `"state":"announcing"`, cortandole una frase. La comprobacion del estado
      era informativa y no frenaba el despliegue; tiene que ser una condicion.
+
+L25 2026-12-06. Desplegado en el aparato. Pedido del dueño: "dejemos todo
+   limpio, comitea, despliega".
+   - El binario que ya estaba compilado (`92dcffb`) es byte por byte el que
+     sale de HEAD ahora: sha256 `48345e2b462d171a77dd376f6bc625ceae00d4650e0cdba649e1eae88bb03449`
+     en las dos compilaciones.
+   - `go vet ./...` limpio y `go test ./...` en `ok` antes de empujar.
+   - Respaldo del anterior en el aparato:
+     `/data/libreecho/local/services/puente/puente.bak-2026-12-06`
+     (13402637 bytes, del 30 de noviembre). Rollback: `mv` ese sobre
+     `puente` y `kill $(pidof puente)`.
+   - El mezclador decia `"state":"idle"` inmediatamente antes del cambio, y
+     esta vez como condicion que aborta, no como aviso (el error de L24).
+   - Verificado despues: sha256 igual tras el push, `cmp` de
+     `/proc/<pid>/exe` contra el instalado da `running=installed`, pid nuevo
+     28069, `service.puente=running`, el log arranca con la voz Mia y el
+     puerto 18080 contesta HTTP.
+   - Lo que trae de nuevo este binario y el aparato no tenia: T23 (buscar
+     con el titulo que dijo el dueño y corregir "misterio del reino").
+     Falta su prueba en voz: la hace el dueño pidiendo un articulo por
+     titulo.
