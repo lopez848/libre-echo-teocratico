@@ -28,3 +28,6 @@ wakeword/data/
 wakeword/.venv/
 __pycache__/
 dist/
+
+# Local codegraph index
+.codegraph/
