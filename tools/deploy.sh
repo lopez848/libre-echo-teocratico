@@ -1,10 +1,12 @@
 #!/bin/sh
 # Build one service for the Echo and install it over ADB, announcing the
 # restart to vigia so the planned restart is recorded but not alerted.
-#   tools/deploy.sh puente|vigia|ota
+#   ECHO_SERIAL=<adb serial> tools/deploy.sh puente|vigia|ota
+# ECHO_SERIAL is read from the environment only: this repository is
+# public, so no serial is written into it.
 set -eu
 SVC=${1:?usage: deploy.sh puente|vigia|ota}
-SERIAL=${ECHO_SERIAL:-G090LF1173650V3V}
+SERIAL="${ECHO_SERIAL:?set ECHO_SERIAL to the ADB serial of the Echo (adb devices); it is not kept in this repository}"
 GO=$HOME/.local/share/go-echo/go1.27.4/bin/go
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 D=/data/libreecho/local/services/$SVC

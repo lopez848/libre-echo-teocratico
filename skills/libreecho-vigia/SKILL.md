@@ -13,7 +13,7 @@ Use when the owner reports a Mia/Echo failure, forwards a vigia ntfy alert, or a
 
 ## Hard Rules
 
-- Load `libreecho-biscuit` first and obey its rules: config only, never reflash, back up before editing, ADB serial `G090LF1173650V3V`.
+- Load `libreecho-biscuit` first and obey its rules: config only, never reflash, back up before editing, the ADB serial from `$ECHO_SERIAL` (never written into this repository).
 - Reproduce before fixing; a fix counts only after `vigia -once` prints `ok` and the original symptom is gone.
 - GitHub is read-only: search and read issues/code; never open issues, comments or PRs without the owner's explicit request. Check the license before copying code.
 - Write device paths in full in shell commands (no `rm` through variables); never print or commit the ntfy topic (`/data/libreecho/local/vigia.conf`).
@@ -30,8 +30,8 @@ Use when the owner reports a Mia/Echo failure, forwards a vigia ntfy alert, or a
 
 ## Execution Steps
 
-1. Read history: `adb -s G090LF1173650V3V shell cat /data/libreecho/local/vigia/events.jsonl` (older: `events.jsonl.1`).
-2. Current state: `adb -s G090LF1173650V3V shell 'cd /data/libreecho/local/services/vigia && ./vigia -once'`.
+1. Read history: `adb -s "$ECHO_SERIAL" shell cat /data/libreecho/local/vigia/events.jsonl` (older: `events.jsonl.1`).
+2. Current state: `adb -s "$ECHO_SERIAL" shell 'cd /data/libreecho/local/services/vigia && ./vigia -once'`.
 3. Group events by `key`; open problems are `alerted` without a later `recovered`, plus repeated instant keys (`log:*`, `restart:*`).
 4. Read the matching service log in `/var/log/libreecho/local/` and reproduce.
 5. Match known fixes; otherwise search GitHub with the error text minus numbers, ids and paths.
