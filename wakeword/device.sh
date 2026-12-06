@@ -7,6 +7,10 @@
 #   install <model.onnx> <name>  stage a classifier as the second wake word
 #   rollback                     stop listening for the second word
 #
+# ECHO_SERIAL must hold the ADB serial of the Echo (adb devices). It is read
+# from the environment only: this repository is public, so no serial is
+# written into it.
+#
 # Why each check is here:
 #   - The classifier filename must be alexa_v0.1.onnx: second_model_root() in
 #     /etc/init.d/libreecho-waked.init demands that exact regular file and
@@ -19,7 +23,7 @@
 #     it is libreecho-micd's capture child, and killing one left the device
 #     with no wake word at all on 2026-11-29.
 set -eu
-A="adb -s ${ECHO_SERIAL:-G090LF1173650V3V}"
+A="adb -s ${ECHO_SERIAL:?set ECHO_SERIAL to the ADB serial of the Echo (adb devices); it is not kept in this repository}"
 DATA=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/data
 DUMP=/data/libreecho/config/wake-dump.raw
 SECONDS_FILE=/data/libreecho/config/wake-dump-seconds
@@ -113,5 +117,5 @@ case "${1:-}" in
     capture)  shift; cmd_capture "$@";;
     install)  shift; cmd_install "$@";;
     rollback) shift; cmd_rollback "$@";;
-    *) sed -n '2,8p' "$0"; exit 1;;
+    *) sed -n '2,12p' "$0"; exit 1;;
 esac
